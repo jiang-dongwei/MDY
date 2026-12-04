@@ -11,6 +11,7 @@ import time
 parser = argparse.ArgumentParser()
 parser.add_argument("installer", type=Path)
 parser.add_argument("evidence", type=Path)
+parser.add_argument("--previous-installer", type=Path, help="Use the real previous full installer instead of a version-renamed fixture")
 args = parser.parse_args()
 installer = args.installer.resolve(strict=True)
 evidence = args.evidence.resolve()
@@ -46,31 +47,38 @@ def hidden(version_dir, account):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-run(installer, "--test-install")
+initial_installer = args.previous_installer.resolve(strict=True) if args.previous_installer else installer
+run(initial_installer, "--test-install")
 # Repeat with a live account lock; both regular and updater paths must succeed without touching the session.
 lock=root/'profiles'/'installation-fixture'/'session.lock'
 lock.parent.mkdir(parents=True);lock.write_text(str(os.getpid()))
-run(installer,"--test-install")
-run(installer,"--test-install","--update")
+run(initial_installer,"--test-install")
+run(initial_installer,"--test-install","--update")
 assert lock.exists()
 lock.unlink()
 assert 'mdy-workspace' in (Path(env['CODEX_HOME'])/'config.toml').read_text(encoding='utf-8')
 assert read(root/'mcp-config.json')['mcpServers']['mdy-workspace']['command']==str(root/'CodexBridge.exe')
-version = (root / "current").read_text().strip()
+installed = (root / "current").read_text().strip()
+version = installer.name.removeprefix('MDY-Plan-Browser-').removesuffix('-win-x64.exe') if args.previous_installer else installed
 personal = root / "personal-preferences.json"
 personal.write_text(json.dumps({"text":"保留我的数字回复","share":False,"revision":7,"repository":"jiang-dongwei/MDY","sync":"仅本机"},ensure_ascii=False),encoding="utf-8")
 personal_before = personal.read_bytes()
 current_dir = root / "versions" / version
-old = "0.8.9"
-old_dir = root / "versions" / old
-assert current_dir.parent.resolve() == (root / "versions").resolve()
-current_dir.rename(old_dir)
-settings_file = old_dir / "browser/settings.json"
-settings = read(settings_file)
-settings["version"] = old
-settings_file.write_text(json.dumps(settings), encoding="utf-8")
-(root / "current").write_text(old)
-(old_dir / "ready").write_text(old)
+if args.previous_installer:
+    old = installed
+    assert old != version
+    old_dir = root / "versions" / old
+else:
+    old = "0.8.9"
+    old_dir = root / "versions" / old
+    assert current_dir.parent.resolve() == (root / "versions").resolve()
+    current_dir.rename(old_dir)
+    settings_file = old_dir / "browser/settings.json"
+    settings = read(settings_file)
+    settings["version"] = old
+    settings_file.write_text(json.dumps(settings), encoding="utf-8")
+    (root / "current").write_text(old)
+    (old_dir / "ready").write_text(old)
 account = json.loads(run(old_dir / "runtime/node.exe", old_dir / "browser/cli.mjs", "add", "后台更新测试").stdout)["id"]
 profile = root / "profiles" / account
 profile_before = read(profile / "profile.json")
@@ -272,6 +280,8 @@ def request(method,seq):
         if reply.get("id")==seq: return reply["result"]
     raise RuntimeError("Stable MCP exited")
 assert request("initialize",1)["serverInfo"]["version"] == old
+old_tools = {t['name']:t for t in request('tools/list',11)['tools']}
+codex_before=(Path(env['CODEX_HOME'])/'config.toml').read_bytes()
 child = hidden(old_dir, account)
 try:
     def version_switched():
@@ -286,7 +296,13 @@ try:
     init=request("initialize",2)
     assert init["serverInfo"]["version"] == version and "保留我的数字回复" in init["instructions"]
     assert personal.read_bytes()==personal_before
-    assert any(t["name"]=="mdy_batch" for t in request("tools/list",3)["tools"])
+    new_tools = {t['name']:t for t in request('tools/list',3)['tools']}
+    assert {'mdy_batch','mdy_receipt','mdy_feedback'}.issubset(new_tools), sorted(new_tools)
+    assert 'site.permissions' in new_tools['mdy_site']['inputSchema']['properties']['op']['enum']
+    if args.previous_installer:
+        assert 'mdy_feedback' not in old_tools
+        assert 'site.permissions' not in old_tools['mdy_site']['inputSchema']['properties']['op']['enum']
+        assert b'mdy-workspace' in codex_before
     assert (root / "previous").read_text().strip() == old
     assert read(profile / "profile.json") == profile_before
     assert read(root / "update-proof.json")["visible"] is False
@@ -311,7 +327,9 @@ run(root / "MDYPlan.exe", "--rollback", "--qa-no-launch")
 assert (root / "current").read_text().strip() == old and (root / "previous").read_text().strip() == version
 assert read(profile / "profile.json") == profile_before
 assert request("initialize",4)["serverInfo"]["version"] == old
+assert {t['name'] for t in request('tools/list',5)['tools']} == set(old_tools)
 assert personal.read_bytes()==personal_before
+assert (Path(env['CODEX_HOME'])/'config.toml').read_bytes()==codex_before
 gateway.stdin.close()
 gateway.wait(10)
 edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'

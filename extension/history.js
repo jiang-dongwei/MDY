@@ -85,6 +85,11 @@ export class HistoryManager {
  async finish(actor,prepared,command,result){
   if(!prepared)return;
   const state=await this.state(actor),after={},before=clone(prepared.before),errors=[];
+  if(result.steps.some(step=>step.outcome==='not_executed')&&result.steps.every(step=>step.outcome==='not_executed'||step.status==='skipped')){
+   if(state.pending?.requestId!==prepared.requestId||state.pending?.historyId!==prepared.historyId)fail('HISTORY_REVIEW_REQUIRED');
+   state.pending=null;await this.save(actor,state);
+   return {recorded:false,historyId:null,count:state.entries.length,cursor:state.cursor,unconfirmed:false};
+  }
   for(const step of result.steps){if(step.targetId&&!before[step.targetId]&&command.steps.some(s=>s.id===step.id&&['plan.create','plan.copy'].includes(s.op)))before[step.targetId]={kind:'absent',revision:null,record:null};}
   let verified=false;
   for(const id of Object.keys(before)){try{after[id]=await this.read(id);if(!sameBusiness(before[id],after[id])&&result.steps.some(s=>s.serverVerified&&(s.targetId===id||command.steps.find(x=>x.id===s.id)?.params?.planId===id)))verified=true;}catch(e){errors.push({id,code:e.code||'READ_FAILED'});}}
@@ -188,15 +193,29 @@ export class HistoryManager {
   const ids=new Set([...Object.keys(pending.before||{}),...Object.keys(pending.after||{}),pending.targetId,...(pending.outcomes||[]).map(x=>x.targetId)].filter(Boolean)),latest={},changes=[];
   for(const id of ids){latest[id]=await this.read(id);changes.push({targetId:id,beforeToCurrent:businessDiff(model(pending.before?.[id]),model(latest[id])),capturedAfterToCurrent:pending.after?.[id]?businessDiff(model(pending.after[id]),model(latest[id])):null});}
   const record=await this.options.lookupRequest?.(pending.requestId)||null;
+  // 0.9.9's records adapter overwrote the final pre-submit guard outcome.
+  // Match the original journal entry and exact single-step failure, never infer from absent website data.
+  const [saved]=record?.result?.steps??[];
+  const [step]=pending.steps??[], [operation]=pending.operations??[];
+  const notDispatched=!state.partial&&pending.actor===actor&&pending.unconfirmed===true&&
+   !pending.errors?.length&&!Object.keys(pending.before??{}).length&&!Object.keys(pending.after??{}).length&&
+   !pending.targetId&&pending.operations?.length===1&&pending.steps?.length===1&&
+   typeof record?.signature==='string'&&record.result?.requestId===pending.requestId&&
+   record.result?.historySummary?.unconfirmed===true&&
+   record.result.status==='failed'&&record.result.steps.length===1&&
+   operation.op==='records.linkNode'&&saved?.id===step.id&&step.id===operation.id&&
+   saved.status==='failed'&&step.status==='failed'&&saved.code==='PREVIEW_EXPIRED'&&step.code===saved.code&&
+   saved.outcome==='unconfirmed'&&step.outcome===saved.outcome&&saved.serverVerified===false&&
+   !saved.targetId&&!step.targetId;
   const verifiedRecord=!ids.size&&!state.partial&&(await this.confirmLegacyRecordUnlink(actor,pending)||await this.confirmRecordUpdate(actor,pending,params.recordUpdateProof??this.options.localRecordUpdateProof)||await this.confirmRejectedNodeLink(actor,pending,record?.result));
-  const report={pending:true,requestId:pending.requestId,latest,changes,requestRecord:record?.result||{status:record?'unconfirmed':'not_found'},canResolve:ids.size>0||!!verifiedRecord,...(verifiedRecord?{verifiedRecord}:{}),notice:'只读核对：解除后保留网站现状，不补造快照、不恢复撤销能力、不重发原请求。'};
-  report.reviewToken=await digest({pending,latest,...(verifiedRecord?{verifiedRecord}:{})});return report;
+  const report={pending:true,requestId:pending.requestId,latest,changes,requestRecord:record?.result||{status:record?'unconfirmed':'not_found'},canResolve:ids.size>0||!!verifiedRecord||notDispatched,...(verifiedRecord?{verifiedRecord}:{}),...(notDispatched?{reconciliation:'not_dispatched'}:{}),notice:'只读核对：解除后保留网站现状，不补造快照、不恢复撤销能力、不重发原请求。'};
+  report.reviewToken=await digest({pending,latest,...(verifiedRecord?{verifiedRecord}:{}),...(notDispatched?{reconciliation:report.reconciliation}:{})});return report;
  }
  async resolvePending(actor,p={}){
   const report=await this.diagnosePending(actor,p);if(!report.pending)return {status:'success',notice:report.notice};
   if(!report.canResolve||p.reviewToken!==report.reviewToken)fail('HISTORY_REVIEW_REQUIRED','请先读取待核对批次的差异；网站内容变化后需要重新核对。');
   const state=await this.state(actor),ids=Object.keys(report.latest);
-  state.lastUnconfirmed={requestId:report.requestId,readAt:new Date().toISOString(),targets:ids,notice:report.notice,...(report.verifiedRecord?{verifiedRecord:report.verifiedRecord}:{})};
+  state.lastUnconfirmed={requestId:report.requestId,readAt:new Date().toISOString(),targets:ids,notice:report.notice,...(report.verifiedRecord?{verifiedRecord:report.verifiedRecord}:{}),...(report.reconciliation?{reconciliation:report.reconciliation}:{})};
   for(const entry of state.entries)if(Object.keys(entry.before).some(id=>ids.includes(id)))entry.reversibleState='unsupported';
   state.pending=null;delete state.partial;Object.assign(state.expected,report.latest);await this.save(actor,state);
   return {status:'success',notice:'已保留网站现状并关闭待核对标记；受影响的旧记录不能再自动恢复。原请求记录保持。',latest:report.latest};

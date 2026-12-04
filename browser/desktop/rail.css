@@ -72,6 +72,8 @@ output:empty, .session-result:empty { display: none; }
 .session-result span, .current-account, .scope-state { color: var(--accent); }
 .current-account, .scope-state { font-size: 11px; }
 .account-list { display: grid; gap: 3px; }
+.scope-session { display: flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
+.scope-session .scope-state { overflow-wrap: anywhere; }
 .account-row, .scope-row { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .identity { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .account-row + .account-row { border-top: 1px solid var(--line); }

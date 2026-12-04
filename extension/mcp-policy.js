@@ -3,6 +3,7 @@ import {recordReads} from './records.js';
 import {validate,fail,equivalent} from './core.js';
 export const readOps=new Set(['plan.list','plan.get','plan.export','node.list','edge.list','progress.read','review.status','history.list','history.diff','history.preview','history.pending','project.list','group.list','task.list','user.list','site.session','system.version','system.health','system.capabilities','site.inspect','site.capabilities','site.context','site.tabs','site.compatibility','graph.relations','graph.inspect','system.logs','system.status','system.backup.get','convert.legacyToNative','convert.nativeToLegacy']);
 for(const op of Object.keys(recordReads))readOps.add(op);
+readOps.add('site.permissions');
 export function checked(command){validate(command);for(const s of command.steps){if(!parameterSchemas[s.op])throw Error('MCP 不支持此命令：'+s.op);validateStep(s);}return structuredClone(command);}
 export function readOnly(command){return command.steps.every(s=>readOps.has(s.op));}
 export function mcpPrompt(prompt){

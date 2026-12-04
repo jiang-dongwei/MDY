@@ -35,6 +35,7 @@ cards.set('guide',async()=>{
     note('侧栏点「连接」，选好账号再点「连接」。保持浏览器打开，在支持本机 MCP 的 AI 中发送下句话。');
     phrase('connect','首次核验');
     picture('connect','勾选本次使用的账号后点连接');
+    note('已授权账号显示未登录？有保存资料时点「登录并核验」，按提示处理密码或本人验证。');
     note('找不到工具？先粘贴下方话术，再点「连接」→「复制 AI 连接配置」，一起发给 AI。当前对话仍未加载工具时，在同一项目内新开对话。');
     phrase('setup','配置连接');
   }else if(guideSection==='对话'){
@@ -44,6 +45,9 @@ cards.set('guide',async()=>{
   }else{
     note('复制：打开目标计划站网页，点侧栏「复制」。看到「网页 DOM 已复制」后，可用 Ctrl+V 粘贴完整网页 HTML。');
     note('偏好：保存个人习惯。开启 GitHub 同步后，内容会出现在公开 Issue。');
+    note('下载：从网页下载文件，无需 MCP；侧栏「下载」可查看进度和保存位置。');
+    note('反馈：可预览后提交到公开 GitHub Issue。自动报告默认开启，未授权 GitHub 反馈不会发送。');
+    note('AI 工具：mdy_feedback 提交反馈，mdy_site → site.permissions 核对权限，mdy_receipt 用原任务编号查回执。');
     note('设置：更换配色、隐藏旧计划栏。');
     note('GitHub：打开项目仓库。');
     note('更新：新版下载好后点「立即重启」，重开后核对版本。');

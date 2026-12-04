@@ -50,9 +50,9 @@ export async function rpc(cfg,method,params={},timeout=10000) {
   if(body.error) throw Error(body.error.message);
   return body.result;
 }
-export async function call(cfg,name,args) {
-  const r=await rpc(cfg,'tools/call',{name,arguments:args});
-  if(r.isError) throw Error(r.content[0].text);
+export async function call(cfg,name,args,timeout) {
+  const r=await rpc(cfg,'tools/call',{name,arguments:args},timeout);
+  if(r.isError) throw Object.assign(Error(r.content[0].text),{code:'MCP_TOOL_REJECTED'});
   return JSON.parse(r.content[0].text);
 }
 export async function receipt(cfg,id,ms=25000) {
@@ -65,10 +65,25 @@ export async function receipt(cfg,id,ms=25000) {
   throw Error('未收到最终回执，请查询原 jobId '+id);
 }
 
-export async function readIdentity(cfg,id,login=false){
-  const {jobId}=await call(cfg,login?'xutu_login':'xutu_status',{});
+// A short polling deadline does not change the relay job or infer its website outcome.
+export async function observeReceipt(cfg,id,deadline,invoke=call) {
+  let latest={id,status:'receipt_unavailable'};
+  while(Date.now()<deadline){
+    try{
+      latest=await invoke(cfg,'xutu_result',{jobId:id},Math.max(1,deadline-Date.now()));
+    }catch(error){return {...latest,reason:error.message};}
+    if(latest.status==='completed')return latest;
+    const remaining=deadline-Date.now();
+    if(remaining>0)await new Promise(resolve=>setTimeout(resolve,Math.min(250,remaining)));
+  }
+  return latest;
+}
+
+export async function readIdentity(cfg,id,login=false,deadline){
+  const {jobId}=await call(cfg,login?'xutu_login':'xutu_status',{},deadline===undefined?undefined:Math.max(1,deadline-Date.now()));
   if(!jobId)throw Error('账号窗口未连通');
-  const {result}=await receipt(cfg,jobId);
+  const {result,status}=deadline===undefined?await receipt(cfg,jobId):await observeReceipt(cfg,jobId,deadline);
+  if(status!=='completed')throw Error('身份核验尚未完成，请查询原 jobId '+jobId);
   if(result?.accountId!==id||typeof result.verified!=='boolean')throw Error('请重启账号窗口以核验身份');
   if(result.verified&&(!result.expectedUsername||result.username!==result.expectedUsername||!result.actor))throw Error('服务器身份不符');
   return result;

@@ -1,33 +1,56 @@
-import {call,receipt} from './common.mjs';
+import {randomUUID} from 'node:crypto';
+import {call,observeReceipt} from './common.mjs';
 export function direct(preview) {
   const step=preview?.command?.steps?.[0], data=preview?.result?.steps?.[0]?.data;
-  if(preview?.result?.status!=='success'||preview.command.steps.length!==1)return false;
+  if(preview?.result?.status!=='success'||preview.command?.steps?.length!==1)return false;
+  if(data?.permission)return data.permission.decision==='direct';
   if(step.op==='records.linkNode')return data?.expectedStatus==='已保存' && step.params?.before?.nodeSelectionNeedsReview===false;
   return step.op==='records.submit'&&step.params?.direct===true&&data?.expectedStatus==='approved';
 }
 export function writeStatus(result){
   const steps=result?.steps;
+  if(result?.outcome==='not_executed'||steps?.length&&steps.every(s=>s.outcome==='not_executed'||s.status==='skipped'))return 'not_executed';
   if(!Array.isArray(steps)||!steps.length||steps.some(s=>s.outcome==='unconfirmed'))return 'unconfirmed';
   if(result.status!=='success')return result.status||'unconfirmed';
   if(steps.some(s=>s.status!=='success'||s.serverVerified!==true))return 'unconfirmed';
-  return steps.some(s=>s.data?.status==='pending'||s.data?.record?.status==='pending')?'pending':'success';
+  return steps.some(s=>s.data?.status==='pending'||s.data?.record?.status==='pending'||s.websiteState?.reviewStatus==='submitted')?'pending':'success';
+}
+export async function loadPreview(cfg,id,deadline,invoke=call){
+  const entry=await invoke(cfg,'xutu_result',{jobId:id},deadline===undefined?undefined:Math.max(1,deadline-Date.now()));
+  if(entry.status!=='completed'||entry.result?.previewJobId!==id)throw Error('预览尚未成功');
+  return entry.result;
+}
+export async function executePreview(cfg,preview,{approval,allowReview=false,deadline=Date.now()+8500,invoke=call}={}){
+  const id=preview.previewJobId,requestId=preview.command?.requestId;
+  const base={preview:id,requestId};
+  if(!allowReview&&!direct(preview))return {...base,status:'skipped',reason:'该预览无法确认可直接保存'};
+  if(Date.now()>=deadline)return {...base,status:'not_started',reason:'本次等待预算已用完，未发送此执行请求'};
+  let jobId=randomUUID(),ticketStatus;
+  try{
+    const ticket=await invoke(cfg,'xutu_execute',{previewJobId:id,approval,jobId},Math.max(1,deadline-Date.now()));
+    jobId=ticket.jobId;ticketStatus=ticket.status;
+  }catch(error){
+    if(error.code==='MCP_TOOL_REJECTED')return {...base,status:'interrupted',reason:error.message};
+    return {...base,jobId,status:'receipt_unavailable',reason:error.message,next:'查询原 jobId 或 requestId；不要重新提交'};
+  }
+  const actual=await observeReceipt(cfg,jobId,deadline,invoke);
+  if(actual.status==='completed'){
+    const status=writeStatus(actual.result);
+    return {...base,jobId,status,result:actual.result,...(status==='unconfirmed'?{next:'查询原 requestId 及网站现状，不要重新提交'}:{})};
+  }
+  return {...base,jobId,status:actual.status==='receipt_unavailable'&&ticketStatus?ticketStatus:actual.status,reason:actual.reason,next:'用本账号和原 jobId 查询回执，不要重新提交'};
 }
 export async function batch(cfg,args) {
   const {previewJobIds,approval,allowReview=false}=args;
   if(!Array.isArray(previewJobIds)||!previewJobIds.length||previewJobIds.length>30||new Set(previewJobIds).size!==previewJobIds.length||typeof approval!=='string'||!approval.trim()||typeof allowReview!=='boolean')throw Error('需要一组不同的预览编号和本次用户确认原文');
   const results=[];
+  const deadline=Date.now()+8500;
   for(const id of previewJobIds){
-    let ticket;
     try{
-      const entry=await call(cfg,'xutu_result',{jobId:id});
-      if(entry.status!=='completed'||entry.result?.previewJobId!==id)throw Error('预览尚未成功');
-      if(!allowReview&&!direct(entry.result)){results.push({preview:id,status:'skipped',reason:'该预览无法确认可直接保存'});continue;}
-      ticket=await call(cfg,'xutu_execute',{previewJobId:id,approval});
-      const actual=await receipt(cfg,ticket.jobId);
-      const status=writeStatus(actual.result);
-      results.push({preview:id,jobId:ticket.jobId,status,result:actual.result});
-      if(status!=='success')break;
-    }catch(e){results.push({preview:id,jobId:ticket?.jobId,status:ticket?'unconfirmed':'interrupted',reason:e.message});break;}
+      const result=await executePreview(cfg,await loadPreview(cfg,id,deadline),{approval,allowReview,deadline});
+      results.push(result);
+      if(!['success','skipped'].includes(result.status))break;
+    }catch(e){results.push({preview:id,status:'interrupted',reason:e.message});break;}
   }
   return {results,unprocessed:previewJobIds.slice(results.length)};
 }

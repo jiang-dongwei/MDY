@@ -108,7 +108,8 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
       if (job) {
         let result;
         try { result = await dispatch(job, config); }
-        catch (error) { result = {status:'failed', code:error.code, message:error.message}; }
+        catch (error) { result = {status:'failed', code:error.code, message:error.message,
+          ...(job.kind==='execute'?{outcome: ['PREVIEW_EXPIRED','TARGET_CHANGED','TARGET_AMBIGUOUS','CONNECTION_CHANGED','BROWSER_PERMISSION_DENIED'].includes(error.code)?'not_executed':'unconfirmed'}:{})}; }
         pendingReceipt = {id:job.id, kind:job.kind, result, config};
         await postReceipt(pendingReceipt);
       }

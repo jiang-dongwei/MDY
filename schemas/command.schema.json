@@ -126,6 +126,8 @@
               "properties": {
                 "op": {
                   "enum": [
+                    "plan.addOtherAssistant",
+                    "plan.setBusinessAssistant",
                     "plan.create",
                     "plan.update",
                     "plan.replace",
@@ -163,6 +165,7 @@
                     "records.tasks",
                     "records.requests",
                     "records.trash",
+                    "records.projectTodos",
                     "records.projectPage",
                     "records.taskPage",
                     "records.planPage",
@@ -175,6 +178,8 @@
                     "records.projectNodes",
                     "records.claimNumber",
                     "records.linkNode",
+                    "records.submitProjectStage",
+                    "records.excludeProjectCheck",
                     "records.submit",
                     "records.review",
                     "records.link",
@@ -208,6 +213,7 @@
                     "site.context",
                     "site.tabs",
                     "site.compatibility",
+                    "site.permissions",
                     "history.undo",
                     "history.redo",
                     "history.pending",

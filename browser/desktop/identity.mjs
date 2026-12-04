@@ -23,7 +23,11 @@ export function profileIdentity(id,credentials,request,onChange){
       if(!saved?.account||!saved.password||(!explicit&&saved.enabled===false))return info;
       // The normal login endpoint replaces this partition's cookie. Logging out
       // first could invalidate the wrong user's session on a different window.
-      await request('/api/login',{username:saved.account,password:saved.password,rememberDevice:true});
+      try{await request('/api/login',{username:saved.account,password:saved.password,rememberDevice:true});}
+      catch(error){
+        if(error.code==='MANUAL_VERIFICATION')return result(saved,null,'manual_verification',error.message);
+        throw error;
+      }
       const after=await inspect();
       await onChange();
       return after;

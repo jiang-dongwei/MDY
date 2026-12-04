@@ -5,7 +5,8 @@ import {mkdtemp,readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {choose,checkUpdates,newer,download} from './updates.mjs';
-import {batch,direct} from './bridge.mjs';
+import {batch,direct,executePreview} from './bridge.mjs';
+import {call} from './common.mjs';
 import {createRelay} from '../mcp/relay.mjs';
 const release=(version,data='release')=>{
   const tag='browser-v'+version,name='MDY-Plan-Browser-'+version+'-win-x64.exe';
@@ -61,4 +62,29 @@ test('写入回执区分申请、已生效以及结果未知',async()=>{
   assert.equal(writeStatus(result({status:'success',serverVerified:false})),'unconfirmed');
   assert.equal(writeStatus(result({status:'success',serverVerified:true,data:{status:'pending'}})),'pending');
   assert.equal(writeStatus(result({status:'success',serverVerified:true,data:{status:'linked'}})),'success');
+  assert.equal(writeStatus({status:'failed',code:'PREVIEW_EXPIRED',outcome:'not_executed'}),'not_executed');
+  assert.equal(writeStatus({status:'failed',steps:[{outcome:'not_executed',code:'VERSION_CONFLICT'}]}),'not_executed');
+});
+
+test('deadline retains original jobId; a late receipt is read without another write',async()=>{
+  const clientToken='a'.repeat(64),bridgeToken='b'.repeat(64);
+  const {server,jobs}=createRelay({clientToken,bridgeToken});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const cfg={url:'http://127.0.0.1:'+server.address().port,clientToken};
+    const headers={Authorization:'Bearer '+bridgeToken,'X-Xutu-Bridge-Id':'fixture-peer','X-Xutu-Bridge-Protocol':'2','X-Xutu-Extension-Version':'5.4.0'};
+    const next=async()=>await (await fetch(cfg.url+'/bridge/next',{headers})).json();
+    await next();
+    const preview=pv('p');preview.command.requestId='original';
+    jobs.set('p',{id:'p',status:'completed',kind:'preview',result:preview,createdAt:Date.now()});
+    let dispatched;
+    const invoke=async(...args)=>{const r=await call(...args);if(args[1]==='xutu_execute')dispatched=await next();return r;};
+    const early=await executePreview(cfg,preview,{approval:'1',deadline:Date.now()+650,invoke});
+    assert.equal(early.status,'dispatched');assert.equal(early.jobId,dispatched.id);assert.equal(early.requestId,'original');
+    assert.equal(dispatched.approval,'1');
+    await fetch(cfg.url+'/bridge/result',{method:'POST',headers,body:JSON.stringify({id:early.jobId,result:{status:'success',steps:[{status:'success',serverVerified:true}]}})});
+    const late=await call(cfg,'xutu_result',{jobId:early.jobId});assert.equal(late.status,'completed');
+    assert.equal(late.result.steps[0].serverVerified,true);
+    assert.equal(await next(),null);assert.equal([...jobs.values()].filter(j=>j.kind==='execute').length,1);
+  }finally{await new Promise(resolve=>server.close(resolve));}
 });

@@ -1,5 +1,6 @@
 import {workspaceReads,workspacePath} from './workspace.js';
 import {assert,fail,equivalent,validDate,operationId} from './core.js';
+import {nodePermission,todoPermission,recordReviewPermission,recordSubmissionPermission} from './permissions.js';
 
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests'};
 export const recordWrites = ['records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck'];
@@ -95,7 +96,7 @@ export async function runRecord(request, step, envelope) {
  const body=review?{decision:p.decision,payload,note:p.note||''}:link?{kind,targetId,planId:p.planId}:{kind,action,targetId,payload,direct:p.direct||false};
  if(review&&p.decision==='reject')assert(p.note?.trim(),'退回需要原因');
  const notice='记录接口未提供原子版本条件，执行前比较完整读取依据；提交期间并发修改仍由网站处理。';
- if(envelope.mode==='preview')return {data:{before:current,after:body,notice,expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before:current,after:body,notice,permission:review?recordReviewPermission(current):recordSubmissionPermission(meta,step.op,p.direct?'direct':'review'),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
  const previousRequests=review?[]:await request('/api/records/requests');
  const taskCreate=!review&&kind==='task'&&action==='create'&&!p.direct;
  const previousTaskIds=new Set(taskCreate?(await request(listPath('task'))).map(task=>task.id):[]);
@@ -151,7 +152,7 @@ export async function runRecord(request, step, envelope) {
    if(saved.status!=='rejected'&&!matchesRecord(saved.payload,payload,kind==='task',!review && action==='update' && saved.target_id===targetId ? current : null))fail('SERVER_NOT_CONFIRMED');
   }
   return {data:{record:saved,notice,status:saved.status||'linked'},serverVerified:true};
- }catch(error){error.outcome=['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';throw error;}
+ }catch(error){error.outcome??=['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';throw error;}
 }
 
 async function runProjectTodo(request,step,envelope){
@@ -176,7 +177,7 @@ async function runProjectTodo(request,step,envelope){
  }
  const body=submit?{projectId:p.projectId,step:p.stage,action:'submit',version,reason:''}:
   {projectId:p.projectId,issue:p.issue,reason:p.reason.trim()};
- if(envelope.mode==='preview')return {data:{before,after:body},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before,after:body,permission:todoPermission(before,step.op,p.issue)},serverVerified:false};
  try{
   await request(submit?'/api/records/project-todos':'/api/records/project-checks','POST',body);
   const rows=await lookup(), after=rows[0];
@@ -184,7 +185,7 @@ async function runProjectTodo(request,step,envelope){
   if(!verified)fail('SERVER_NOT_CONFIRMED','项目待办写入后未读到对应回执');
   return {data:{record:after},serverVerified:true};
  }catch(error){
-  error.outcome=['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';
+  error.outcome??=['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';
   throw error;
  }
 }
@@ -211,7 +212,7 @@ async function workspaceWrite(request,step,envelope,meta) {
    endpoint='/api/records/tasks/'+encodeURIComponent(task.id)+'/project-node';
    body={nodeLinks};
  }
- if(envelope.mode==='preview')return {data:{before:p.before||null,after:body,taskId:p.taskId,planId:p.planId,...(claim?{}:{expectedStatus:p.before.nodeSelectionNeedsReview?'待审核':'已保存',reviewer:p.before.nodeSelectionNeedsReview?p.before.owner:null})},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before:p.before||null,after:body,taskId:p.taskId,planId:p.planId,...(claim?{}:{permission:nodePermission(p.before),expectedStatus:p.before.nodeSelectionNeedsReview===true?'待审核':p.before.nodeSelectionNeedsReview===false?'已保存':'待网站确认',reviewer:p.before.nodeSelectionNeedsReview?p.before.owner:null})},serverVerified:false};
  let accepted=false;
  try{
    const result=await request(endpoint,'POST',body);
@@ -232,7 +233,7 @@ async function workspaceWrite(request,step,envelope,meta) {
    }
    return {data:result,serverVerified:true};
  }catch(error){
-   error.outcome=!claim&&!accepted&&isDuplicateNodeRequestRejection(error)?'not_executed':'unconfirmed';
+   error.outcome??=!claim&&!accepted&&isDuplicateNodeRequestRejection(error)?'not_executed':'unconfirmed';
    throw error;
  }
 }

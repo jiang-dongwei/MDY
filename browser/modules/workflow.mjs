@@ -25,6 +25,7 @@ const browser=[
   '日常跟进优先使用支持 MCP 并能保留项目上下文的 AI，沿用原项目对话，先核对当前登录人、网站记录及上次结果。首次配置后，若已有对话未加载工具，可在同一项目内新开对话。',
   '每 5 分钟后台检查更新。下载校验完成后，计划站前台窗口提醒重启；稍后会延迟 10 分钟。更新失败可再次检查。立即重启会保存账号和标签页，并由安装程序自动打开新进程。',
   '更新后用 mdy_connection 和 mdy_receipt 查看窗口运行版本 browserVersion；再用 mdy_accounts 核对账号及身份。运行版本仍旧、身份未核验时不要报告升级或切换成功。',
+  '网页下载无需 MCP。反馈用 mdy_feedback 手动预览并确认公开提交；自动报告默认开启，未授权 GitHub 反馈不会发送。通过 mdy_site 的 site.permissions 核对具体权限，未收到结果时按原 jobId 调用 mdy_receipt，不重发。',
   '新用户保存偏好时默认同步到配置仓库的公开 GitHub Issue；旧用户沿用自己的选择。首次同步需要 GitHub 授权。保存前展示全文和同步位置，允许关闭同步。'
 ];
 export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','confirmation','drawing','accounts','browser']}})};

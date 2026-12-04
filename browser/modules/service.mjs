@@ -11,7 +11,7 @@ const tools=[
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
   {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
-  {name:'mdy_receipt',description:'读取对应账号的任务回执。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
+  {name:'mdy_receipt',description:'按原账号与 jobId 读取回执；queued/dispatched 仍可查询，不重发。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
   ...domains,multiTool,workflowTool,preferenceTool
 ];
 export function access(p){
@@ -27,19 +27,19 @@ export async function dispatch(p,name,args){
   };
   if(name==='mdy_preferences')return preferences(args);
   if(name==='mdy_workflow')return workflow(args.topic);
-  async function checked(id){
-    const cfg=resolve(id), selected=id??list()[0];
-    const info=await readIdentity(cfg,selected);
+  async function check(cfg,selected,deadline){
+    const info=await readIdentity(cfg,selected,false,deadline);
     if(!info.verified)throw Error(info.message||'账号身份未核验');
     return cfg;
   }
+  const checked=id=>check(resolve(id),id??list()[0]);
   if(name==='mdy_accounts')return Promise.all(list().map(async id=>{
     const row={id,name:profile(id).name};
     try{const {expectedUsername,username,actor,verified,session,message,browserVersion}=await readIdentity(resolve(id),id);
       return {...row,expectedUsername,username,actor,verified,session,message,browserVersion};}
     catch(error){return {...row,verified:false,message:error.message};}
   }));
-  if(name==='mdy_batch'){for(const id of new Set(args.items?.map(item=>item.accountId)))await checked(id);return multi(args,resolve);}
+  if(name==='mdy_batch')return multi(args,resolve,{check});
   const domain=domains.find(t=>t.name===name);
   if(domain){const request=domainRequest(domain,args);if(request.schema)return request.schema;
     return call(await checked(args.accountId),request.wire,request.args);}
@@ -47,7 +47,7 @@ export async function dispatch(p,name,args){
   if(!wire)throw Error('未知工具');
   const {accountId,...params}=args;
   const result=await call(resolve(accountId),wire,params);
-  if(name==='mdy_receipt'&&result.status==='completed'&&result.result?.bridge!=='connected')await checked(accountId);
+  if(name==='mdy_receipt'&&result.status==='completed'&&!['status','login'].includes(result.kind))await checked(accountId);
   return result;
 }
 export async function serve(id){

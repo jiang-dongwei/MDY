@@ -15,6 +15,46 @@ plan.create / plan.batch 新增可选 flowCheck，参见 FLOW_COMPATIBILITY.md�
 
 site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指令保持兼容。复制提示词按需求选择范围。提示词的 plan.batch 子参数使用指向同一命令定义对象的 $ref，以下执行契约仍完整展开。
 
+## plan.addOtherAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "assistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "assistant"
+  ],
+  "additionalProperties": false
+}
+```
+
+## plan.setBusinessAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "expectedBusiness": {
+      "type": "string"
+    },
+    "businessAssistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "expectedBusiness",
+    "businessAssistant"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## plan.create
 
 ```json
@@ -1396,6 +1436,17 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## records.projectTodos
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
+```
+
 ## records.projectPage
 
 ```json
@@ -1756,6 +1807,74 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## records.submitProjectStage
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "enum": [
+        "tasks",
+        "keys",
+        "plan"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "before": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "projectId",
+    "stage",
+    "version",
+    "before"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.excludeProjectCheck
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "issue": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "before": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "projectId",
+    "issue",
+    "reason",
+    "before"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## records.submit
 
 ```json
@@ -1821,7 +1940,8 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
                 "已启动",
                 "未启动",
                 "暂停",
-                "已完成"
+                "已完成",
+                "已取消"
               ]
             },
             "startDate": {
@@ -1965,7 +2085,8 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
                 "已启动",
                 "未启动",
                 "暂停",
-                "已完成"
+                "已完成",
+                "已取消"
               ]
             },
             "startDate": {
@@ -2465,6 +2586,68 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## site.permissions
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "id"
+  ],
+  "properties": {
+    "action": {
+      "enum": [
+        "records.linkNode",
+        "records.submitProjectStage",
+        "records.excludeProjectCheck",
+        "records.review",
+        "task.assign",
+        "task.updateStatus",
+        "records.submit",
+        "records.link"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "project",
+        "task"
+      ]
+    },
+    "stage": {
+      "enum": [
+        "tasks",
+        "keys",
+        "plan"
+      ]
+    },
+    "issue": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fromNodeId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "toNodeId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "submission": {
+      "enum": [
+        "direct",
+        "review"
+      ]
+    }
+  }
+}
+```
+
 ## history.undo
 
 ```json
@@ -2502,7 +2685,25 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 ```json
 {
   "type": "object",
-  "properties": {},
+  "properties": {
+    "recordUpdateProof": {
+      "type": "object",
+      "properties": {
+        "receiptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "receiptId",
+        "command"
+      ],
+      "additionalProperties": false
+    }
+  },
   "required": [],
   "additionalProperties": false
 }
@@ -2607,6 +2808,23 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     "reviewToken": {
       "type": "string",
       "minLength": 1
+    },
+    "recordUpdateProof": {
+      "type": "object",
+      "properties": {
+        "receiptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "receiptId",
+        "command"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

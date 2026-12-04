@@ -10,6 +10,60 @@
       ],
       "properties": {
         "op": {
+          "const": "plan.addOtherAssistant"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "assistant": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "assistant"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "plan.setBusinessAssistant"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "expectedBusiness": {
+              "type": "string"
+            },
+            "businessAssistant": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "expectedBusiness",
+            "businessAssistant"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
           "const": "plan.create"
         },
         "params": {
@@ -1643,6 +1697,23 @@
       ],
       "properties": {
         "op": {
+          "const": "records.projectTodos"
+        },
+        "params": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op"
+      ],
+      "properties": {
+        "op": {
           "const": "records.projectPage"
         },
         "params": {
@@ -2080,6 +2151,88 @@
       ],
       "properties": {
         "op": {
+          "const": "records.submitProjectStage"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "stage": {
+              "enum": [
+                "tasks",
+                "keys",
+                "plan"
+              ]
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "before": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "projectId",
+            "stage",
+            "version",
+            "before"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "records.excludeProjectCheck"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "issue": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "before": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "projectId",
+            "issue",
+            "reason",
+            "before"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
           "const": "records.submit"
         },
         "params": {
@@ -2144,7 +2297,8 @@
                         "已启动",
                         "未启动",
                         "暂停",
-                        "已完成"
+                        "已完成",
+                        "已取消"
                       ]
                     },
                     "startDate": {
@@ -2295,7 +2449,8 @@
                         "已启动",
                         "未启动",
                         "暂停",
-                        "已完成"
+                        "已完成",
+                        "已取消"
                       ]
                     },
                     "startDate": {
@@ -2987,6 +3142,75 @@
     {
       "type": "object",
       "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "site.permissions"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "id"
+          ],
+          "properties": {
+            "action": {
+              "enum": [
+                "records.linkNode",
+                "records.submitProjectStage",
+                "records.excludeProjectCheck",
+                "records.review",
+                "task.assign",
+                "task.updateStatus",
+                "records.submit",
+                "records.link"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "project",
+                "task"
+              ]
+            },
+            "stage": {
+              "enum": [
+                "tasks",
+                "keys",
+                "plan"
+              ]
+            },
+            "issue": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fromNodeId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "toNodeId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "submission": {
+              "enum": [
+                "direct",
+                "review"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
         "op"
       ],
       "properties": {
@@ -3039,7 +3263,25 @@
         },
         "params": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "recordUpdateProof": {
+              "type": "object",
+              "properties": {
+                "receiptId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "command": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "receiptId",
+                "command"
+              ],
+              "additionalProperties": false
+            }
+          },
           "required": [],
           "additionalProperties": false
         }
@@ -3172,6 +3414,23 @@
             "reviewToken": {
               "type": "string",
               "minLength": 1
+            },
+            "recordUpdateProof": {
+              "type": "object",
+              "properties": {
+                "receiptId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "command": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "receiptId",
+                "command"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

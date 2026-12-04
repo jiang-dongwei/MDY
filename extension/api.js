@@ -1,6 +1,7 @@
 import {planAccess,readRelations} from './plan-relations.js';
 import {workspaceReads,workspacePath} from './workspace.js';
 import {recordReads,recordWrites,runRecord} from './records.js';
+import {edgePermission,readPermission} from './permissions.js';
 import {inspectFlow,enforceFlow} from './flow-check.js';
 import {verifySaved} from './recovery.js';
 import {fail,assert,clone,edge,nativePlan,validatePlan,validDate,equivalent,operationId} from './core.js';
@@ -75,12 +76,13 @@ export class ApiAdapter{
  }
  async runInternal(s,e,trace){validateStep(s);const p=s.params||{},t=s.target||{},op=s.op;
  if(op==='plan.delete'&&p.permanent)fail('UNSUPPORTED_BY_SITE','已核实前端仅有 trash/undelete；未发现硬删接口');
- const isWrite=writes.includes(op);if(!isWrite&&!reads[op]&&!['plan.get','plan.export','node.list','edge.list','progress.read','review.status','history.list','graph.relations','graph.inspect'].includes(op))fail('UNSUPPORTED_BY_SITE','未核实此操作的真实站点契约');
+ const isWrite=writes.includes(op);if(!isWrite&&!reads[op]&&!['plan.get','plan.export','node.list','edge.list','progress.read','review.status','history.list','graph.relations','graph.inspect','site.permissions'].includes(op))fail('UNSUPPORTED_BY_SITE','未核实此操作的真实站点契约');
  if(e.mode==='validate')return {data:{valid:true,contract:'frontend-observed',authorization:'not_checked'},serverVerified:false};
  await this.options.onPhase?.('checking');
  const session=await this.request('/api/session');
  if(this.options.expectedActor&&session.actor!==this.options.expectedActor)fail('HISTORY_CONTEXT_MISMATCH','账号发生变化，停止执行');
  if(!session.actor)fail('NOT_LOGGED_IN');if(session.mustChangePassword)fail('PERMISSION_DENIED','请先在网站完成密码设置');
+ if(op==='site.permissions')return {data:await readPermission(this.request,session,p),serverVerified:true};
  if(op==='group.list'&&session.role!=='admin')fail('PERMISSION_DENIED','计划站仅允许管理员查看可见性分组');
  if((op.startsWith('group.')||['review.approve','review.reject'].includes(op))&&session.role!=='admin')fail('PERMISSION_DENIED');
  if (['plan.create','plan.copy'].includes(op) && p.owner && p.owner !== session.actor && session.role !== 'admin') {
@@ -99,7 +101,7 @@ export class ApiAdapter{
  if(!(assign?item.canAssign:item.canComplete))fail('PERMISSION_DENIED');
  if(t.version!==undefined&&t.version!==item.revision)fail('VERSION_CONFLICT');
  if(!assign)assert(validDate(value),'完成日期无效');
- if(e.mode==='preview')return {data:{before:item[field],after:value,field},serverVerified:false};
+ if(e.mode==='preview')return {data:{before:item[field],after:value,field,permission:edgePermission(item,op)},serverVerified:false};
  if(e.execution?.backup)fail('UNSUPPORTED_BY_SITE','工作任务表不支持快照恢复，未写入');
  const operation=await operationId(e.requestId,s.id);await this.options.beforeSubmit?.();trace.submitted=true;trace.id=planId;await this.request('/api/work-tasks/update','POST',{planId,index:item.index,from:item.from,to:item.to,field,value,baseRevision:item.revision,operation});
  const after=(await this.request('/api/work-tasks')).find(x=>x.planId===planId&&x.from===item.from&&x.to===item.to);

@@ -148,6 +148,27 @@ function spawnAccount(pid,background=false){
   const args=[pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
   spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true}).unref();
 }
+async function windowIdentity(a,login=false){
+  if(a.id===id)return login?identity.connect(true):identity.inspect();
+  if(login&&!life(a))spawnAccount(a.id,true);
+  const end=Date.now()+18000;let last;
+  do{
+    try{
+      if(life(a)){
+        const cfg=read(path.join(a.dir,'connection.json'));
+        if(login)await readIdentity(cfg,a.id,false,end);
+        return await readIdentity(cfg,a.id,login,end);
+      }
+    }catch(error){
+      last=error;
+      if(error.message.includes('重启')||error.message.includes('原 jobId')||!login)throw error;
+    }
+    if(!login)break;
+    await new Promise(ok=>setTimeout(ok,Math.max(0,Math.min(300,end-Date.now()))));
+  }while(Date.now()<end);
+  throw Error(last?.message||'账号窗口未就绪');
+}
+const connectionIds=()=>{const file=path.join(home,'workspace-access.json');return fs.existsSync(file)?read(file).ids:[];};
 async function prepareRestart(){
   const others=profiles().filter(a=>a.id!==id&&life(a));
   saveTabs();save(path.join(home,'restart-accounts.json'),{active:id,others:others.filter(a=>!life(a)?.hidden).map(a=>a.id)});
@@ -235,7 +256,14 @@ async function actions(op,value){
       return;
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
-    case 'accessIds':{const file=path.join(home,'workspace-access.json');return fs.existsSync(file)?read(file).ids:[];}
+    case 'accessIds':return connectionIds();
+    case 'connectSession':case 'connectLogin':{
+      if(!connectionIds().includes(value))throw Error('该账号未获本机连接授权');
+      const a=profile(value),login=op==='connectLogin';
+      if(login){const saved=loginInfo(a);if(!saved.saved||saved.locked)throw Error(saved.locked?'登录资料无法解锁，请重新保存':'请先保存登录账号和密码');}
+      try{return await windowIdentity(a,login);}
+      catch(error){return {accountId:a.id,verified:false,session:login?'verification_failed':'unavailable',message:error.message};}
+    }
     case 'prefsRead':return publicPrefs();
     case 'prefsSave':{const draft=await preferences({action:'propose',text:value.text,share:value.share,revision:value.revision});await preferences({action:'confirm',approval:'保存并同步',proposalId:draft.proposalId});await syncPreferences(github);return publicPrefs();}
     case 'prefsToken':setToken(value);await syncPreferences(github);return publicPrefs();
@@ -248,8 +276,9 @@ async function actions(op,value){
       for(const a of selected)if(a.id!==id&&!life(a))spawnAccount(a.id,true);
       const sessions=[];
       for(const a of selected){const end=Date.now()+18000;let connected=false;
-        do{try{const cfg=read(path.join(a.dir,'connection.json'));const j=await call(cfg,'xutu_status',{});if(j.jobId){const r=await receipt(cfg,j.jobId);if(r.result?.bridge==='connected'){if(r.result.accountId!==a.id)throw Error('请重启账号窗口');sessions.push(r.result.verified?'已核验 · '+r.result.actor:r.result.message||'未核验');connected=true;break;}}}catch{}
-          await new Promise(ok=>setTimeout(ok,300));}while(Date.now()<end);
+        do{try{const cfg=read(path.join(a.dir,'connection.json')),info=await readIdentity(cfg,a.id,false,end);
+          if(info.bridge==='connected'){sessions.push(info.verified?'已核验 · '+info.actor:info.message||'未核验');connected=true;break;}}catch{}
+          if(Date.now()<end)await new Promise(ok=>setTimeout(ok,300));}while(Date.now()<end);
         if(!connected)throw Error(a.name+' 未连通');}
       const {stdout}=await promisify(execFile)(path.join(root,'runtime/node.exe'),[path.join(here,'cli.mjs'),'connect',id],{windowsHide:true,encoding:'utf8'});
       const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({id:a.id,name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
@@ -309,7 +338,10 @@ async function boot(){
     const res=await partition.fetch(origin+route,{method:body?'POST':'GET',credentials:'include',cache:'no-store',redirect:'error',
       headers:body?{'Content-Type':'application/json',Origin:origin}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(8000)});
     if(!body&&res.status===401)return null;
-    if(!res.ok)throw Error(body?(res.status===401?'账号或密码错误':res.status===429?'登录尝试过多，请稍后重试':'登录失败或需本人验证'):'无法核验网站会话');
+    if(!res.ok){
+      if(body&&[403,428].includes(res.status))throw Object.assign(Error('网站拒绝自动登录，请在计划站核对并完成本人验证（HTTP '+res.status+'）'),{code:'MANUAL_VERIFICATION'});
+      throw Error(body?(res.status===401?'账号或密码错误':res.status===429?'登录尝试过多，请稍后重试':'登录失败（HTTP '+res.status+'）'):'无法核验网站会话（HTTP '+res.status+'）');
+    }
     return res.json();
   }
   identity=profileIdentity(id,()=>storedLogin(p),authRequest,async()=>{

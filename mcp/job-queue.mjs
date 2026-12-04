@@ -11,6 +11,7 @@ export function requestJob(jobs, name, args, now) {
     return resultView(job,args);
   }
   let payload;
+  let requestedId;
   switch (name) {
     case 'xutu_status':
     case 'xutu_login':
@@ -34,19 +35,22 @@ export function requestJob(jobs, name, args, now) {
     }
     case 'xutu_execute': {
       if (typeof args.approval !== 'string' || !args.approval.trim()) throw Error('缺少明确同意');
+      requestedId=args.jobId;
+      if(requestedId!==undefined&&(typeof requestedId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(requestedId)))throw Error('任务编号无效');
       const preview = jobs.get(args.previewJobId);
       if (preview?.kind !== 'preview' || preview.status !== 'completed' ||
           preview.result?.previewJobId !== preview.id) throw Error('预览未成功');
       const existing = [...jobs.values()].find(job => job.kind === 'execute' &&
         job.previewJobId === preview.id);
       if (existing) return ticket(existing);
+      if(jobs.has(requestedId))throw Error('任务编号已使用');
       payload = {kind:'execute',previewJobId:preview.id,approval:args.approval};
       break;
     }
     default: throw Error('未知工具');
   }
   makeRoom(jobs, now);
-  const job = {id:randomUUID(),...payload,status:'queued',createdAt:now};
+  const job = {id:requestedId??randomUUID(),...payload,status:'queued',createdAt:now};
   jobs.set(job.id,job);
   return ticket(job);
 }

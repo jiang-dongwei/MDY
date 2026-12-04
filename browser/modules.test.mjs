@@ -21,12 +21,32 @@ test('domain tools use the underlying read or preview policy and expose param sc
  assert.equal(domainRequest(plan,{op:'plan.update'}).wire,'xutu_preview');
  assert.ok(domainRequest(plan,{op:'plan.create',schema:true}).schema);assert.throws(()=>domainRequest(plan,{op:'node.create'}));
 });
-test('multi-account writes resolve every target before any writes, bind previews, stop after unknown outcomes',async()=>{
- const accepted=new Set(['a','b']);const resolve=id=>{if(!accepted.has(id))throw Error('scope');return id;};
- const calls=[];const exec=async(id,{previewJobIds})=>{calls.push([id,previewJobIds[0]]);return {results:[{status:id==='a'?'success':'interrupted'}]};};
- const items=[{accountId:'a',previewJobId:'one'},{accountId:'b',previewJobId:'two'},{accountId:'a',previewJobId:'three'}];
- await assert.rejects(multi({items:[items[0],{...items[1],accountId:'x'}],approval:'本次确认'},resolve,exec));assert.deepEqual(calls,[]);
- const result=await multi({items,approval:'本次确认'},resolve,exec);assert.deepEqual(calls,[['a','one'],['b','two']]);assert.deepEqual(result.unprocessed,[items[2]]);
+const preview=(id,target)=>({previewJobId:id,command:{requestId:'req-'+id,steps:[{op:'records.linkNode',params:{taskId:target}}]}});
+const item=(accountId,previewJobId)=>({accountId,previewJobId});
+const deferred=()=>{let resolve;return {promise:new Promise(ok=>{resolve=ok;}),resolve};};
+test('multi-account resolves scope before writing, overlaps independent accounts, and serializes same target across accounts',async()=>{
+ const accepted=new Set(['a','b','c']);const resolve=id=>{if(!accepted.has(id))throw Error('scope');return id;};
+ const calls=[],first=deferred(),started=deferred();
+ const load=async(_cfg,id)=>preview(id,['one','two'].includes(id)?'same':id);
+ const execute=async(id,p)=>{calls.push([id,p.previewJobId]);if(p.previewJobId==='one')await first.promise;if(p.previewJobId==='three')started.resolve();return {status:'success'};};
+ const options={load,execute};
+ const items=[item('a','one'),item('b','two'),item('c','three')];
+ await assert.rejects(multi({items:[items[0],item('x','two')],approval:'本次确认'},resolve,options),/scope/);assert.deepEqual(calls,[]);
+ const work=multi({items,approval:'本次确认'},resolve,options);
+ await started.promise;assert.deepEqual(calls,[['a','one'],['c','three']]);
+ first.resolve();const result=await work;
+ assert.deepEqual(calls,[['a','one'],['c','three'],['b','two']]);
+ assert.deepEqual(result.results.map(r=>r.previewJobId),['one','two','three']);
+ assert.deepEqual(result.unprocessed,[]);
+});
+test('pending/unknown block only dependency or account uncertainty; deterministic failure and disconnected sibling do not stop work',async()=>{
+ const items=[item('a','one'),item('b','same'),item('a','independent'),item('a','slow'),item('a','locked'),item('c','success'),item('x','offline')];
+ const result=await multi({items,approval:'本次确认'},id=>{if(id==='x')throw Object.assign(Error('offline'),{code:'ENOENT'});return id;},{
+  load:async(_cfg,id)=>preview(id,id==='same'?'one':id),
+  execute:async(_cfg,p)=>({status:{one:'pending',independent:'not_executed',slow:'dispatched',success:'success'}[p.previewJobId]})
+ });
+ assert.deepEqual(result.results.map(r=>r.status),['pending','blocked','not_executed','dispatched','blocked','success','interrupted']);
+ assert.deepEqual(result.unprocessed,[items[1],items[4]]);
 });
 
 test('single installer release keeps the small automatic update scoped to the official source tag',()=>{

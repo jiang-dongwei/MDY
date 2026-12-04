@@ -27,7 +27,7 @@ export function resultView(job, args) {
       !Number.isSafeInteger(length) || length < 1 || length > 16000)
     throw Error('分页范围无效，limit 须在 1 至 16000 之间。');
   const end = Math.min(serialized.length, start + length);
-  return {id:job.id, status:job.status, path:path || [], offset:start, total:serialized.length,
+  return {id:job.id, kind:job.kind, status:job.status, path:path || [], offset:start, total:serialized.length,
     nextOffset:end < serialized.length ? end : null, jsonText:serialized.slice(start,end)};
 }
 
