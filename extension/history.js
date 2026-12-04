@@ -2,7 +2,7 @@ import {mergeRecovery,verifySaved} from './recovery.js';
 import {fail,clone,equivalent,operationId,clean} from './core.js';
 import {accountKey,digest} from './local-store.js';
 import {writes,ApiAdapter} from './api.js';
-import {isDuplicateNodeRequestRejection,isProjectStatusUpdate,matchesRecord,normalizeRecordPlanId,projectRecordFields,recordReads,taskRecordFields} from './records.js';
+import {isDuplicateNodeRequestRejection,isProjectStatusUpdate,matchesRecord,normalizeRecordPlanId,projectRecordFields,recordReads,taskRecordFields,taskTitle} from './records.js';
 export const isBusinessWrite=s=>writes.includes(s.op)||s.op==='script.execute';
 const supported=s=>!s.op.startsWith('records.')&&!s.op.startsWith('review.')&&!s.op.startsWith('group.')&&!s.op.startsWith('project.')&&!['task.assign','task.updateStatus','history.restore','script.execute'].includes(s.op);
 const model=s=>s?.record?.current||null;
@@ -122,7 +122,7 @@ export class HistoryManager {
   if(!Number.isFinite(started) || !Number.isFinite(ended) || ended<started) return null;
   const fields=projectStatus?projectRecordFields:taskRecordFields;
   const expected={...Object.fromEntries(Object.entries(params.before||{}).filter(([key])=>fields.includes(key))),...params.payload};
-  if(!projectStatus)expected.title=expected.type+'-'+expected.subject;
+  if(!projectStatus)expected.title=taskTitle(expected,params.before);
   // The web server and the extension may record times on different clocks.
   const maxClockDifference=5_000;
   const requests=await this.request(recordReads['records.requests']);

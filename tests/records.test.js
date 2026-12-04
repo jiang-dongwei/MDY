@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {matchesRecord} from '../extension/records.js';
 import {ApiAdapter} from '../extension/api.js';
 import {McpGate} from '../extension/mcp-policy.js';
 import {integrated,site,envelope} from './v25-helpers.js';
@@ -74,4 +75,23 @@ test('task boardName survives MCP submission, partial update and approval',async
  const before=structuredClone(f.requests.at(-1));
  const reviewed=await f.api.run({id:'review',op:'records.review',params:{requestId:before.id,before,decision:'approve',payload:{projectId:'P',type:'硬件',subject:'QA_UPDATED',owner:'USER_A'}}},{mode:'preview'});
  assert.equal(reviewed.data.after.payload.boardName,payload.boardName);
+});
+
+test('a date-only edit preserves the exact stored title in preview, submission and receipt',async()=>{
+ const f=fixture();
+ const original={id:'T',projectId:'P',type:'硬件',subject:'QA_BOARD',owner:'USER_A',title:'硬件_QA_BOARD',targetDate:'2026-12-11'};
+ f.tasks.push(original);
+ const step={id:'date',op:'records.submit',params:{kind:'task',action:'update',targetId:'T',before:structuredClone(original),
+   payload:{projectId:'P',type:original.type,subject:original.subject,owner:original.owner,targetDate:'2026-12-12'}}};
+ const preview=await f.api.run(step,{mode:'preview'});
+ assert.equal(preview.data.after.payload.title,original.title);
+ assert.equal(f.posts.length,0);
+ assert.equal(matchesRecord({...preview.data.after.payload,title:'硬件-QA_BOARD'},preview.data.after.payload,true,original),false);
+ const result=await f.api.run(step,{mode:'execute'});
+ assert.equal(f.posts[0].payload.title,original.title);
+ assert.equal(result.data.record.payload.title,original.title);
+ assert.equal(result.data.record.payload.targetDate,'2026-12-12');
+ step.params.payload.subject='NEW_NAME';
+ const renamed=await f.api.run(step,{mode:'preview'});
+ assert.equal(renamed.data.after.payload.title,'硬件_NEW_NAME');
 });

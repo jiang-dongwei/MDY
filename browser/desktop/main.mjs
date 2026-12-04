@@ -41,6 +41,7 @@ function maybeNotify(){if(!staged||prompting||!win?.isFocused()||!win.isVisible(
 app.setPath('userData',path.join(p.dir,'browser-data'));
 app.setName('MDY 计划站');Menu.setApplicationMenu(null);
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
+let repositoryTab;
 const views=new Map(), timers=[], recentTabs=new Set();
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
@@ -130,11 +131,23 @@ async function actions(op,value){
     case 'resizePanel':panelHeight=Math.max(92,Math.min(410,Number(value)||178));positionPanel();return;
     case 'updates': await updates();return model();
     case 'accounts':return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a)}));
+    case 'github':{
+      hidePanel();
+      const url='https://github.com/'+settings.repository;
+      const existing=[...views.values()].find(v=>v.webContents.getURL().replace(/\/$/,'')===url);
+      if(existing)select(existing.webContents.id);
+      else if(views.has(repositoryTab)&&!views.get(repositoryTab).webContents.getURL()&&views.get(repositoryTab).webContents.isLoading())select(repositoryTab);
+      else repositoryTab=create(url);
+      return;
+    }
     case 'account': {const a=profile(value);if(a.id!==id)spawnAccount(a.id);return;}
     case 'add': {if(!value.account?.trim()||!value.password||value.password.length>300||!/^[a-zA-Z0-9._@-]{1,100}$/.test(value.account.trim()))throw Error('请填写有效账号和密码');
       if(profiles().some(x=>loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');
-      const a=profiles().length===1&&!loginInfo(p).saved?p:createProfile(value.name||value.account);saveLogin(a,value);if(value.enabled&&a.id!==id)spawnAccount(a.id,true);if(value.enabled&&a.id===id)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);broadcast();return a.id;}
-    case 'saveAccount':{const a=profile(value.id);if(profiles().some(x=>x.id!==a.id&&loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');saveLogin(a,value);
+      const a=createProfile(value.name||value.account);saveLogin(a,value);if(value.enabled&&a.id!==id)spawnAccount(a.id,true);if(value.enabled&&a.id===id)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);broadcast();return a.id;}
+    case 'saveAccount':{const a=profile(value.id),old=loginInfo(a);
+      const identity=old.account||(old.locked&&/^[a-zA-Z0-9._@-]{1,100}$/.test(a.name)?a.name:'');
+      if(identity&&old.saved&&identity!==value.account.trim())throw Error('请通过添加账号使用其他身份');
+      if(profiles().some(x=>x.id!==a.id&&loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');saveLogin(a,value);
       if(a.id===id&&value.enabled){const v=[...views.values()].find(v=>siteURL(v.webContents.getURL()));if(v)terminal.loaded(v.webContents.id);}
       if(a.id!==id&&value.enabled)spawnAccount(a.id,true);return;}
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
@@ -144,17 +157,18 @@ async function actions(op,value){
     case 'prefsToken':setToken(value);await syncPreferences(github);return publicPrefs();
     case 'prefsRetry':await syncPreferences(github);return publicPrefs();
     case 'connect':{
-      if(!Array.isArray(value)||!value.length)throw Error('请选择账号');
+      if(!Array.isArray(value))throw Error('请选择账号');
+      if(!value.length){save(path.join(home,'workspace-access.json'),{ids:[]});return {sessions:[],registered:false};}
       const selected=[...new Set(value)].map(profile);
       if(selected.some(a=>a.id===id)&&![...views.values()].some(v=>siteURL(v.webContents.getURL())))create(start);
       for(const a of selected)if(a.id!==id&&!life(a))spawnAccount(a.id,true);
       const sessions=[];
       for(const a of selected){const end=Date.now()+18000;let connected=false;
-        do{try{const cfg=read(path.join(a.dir,'connection.json'));const j=await call(cfg,'xutu_status',{});if(j.jobId){const r=await receipt(cfg,j.jobId);if(r.result?.bridge==='connected'){sessions.push(r.result.session==='already_logged_in'?'已登录':'请在计划站核对登录');connected=true;break;}}}catch{}
+        do{try{const cfg=read(path.join(a.dir,'connection.json'));const j=await call(cfg,'xutu_status',{});if(j.jobId){const r=await receipt(cfg,j.jobId);if(r.result?.bridge==='connected'){sessions.push(({already_logged_in:'已登录',logged_out:'网站未登录',manual_verification:'需验证',no_target:'未打开计划站'})[r.result.session]||'登录状态未知');connected=true;break;}}}catch{}
           await new Promise(ok=>setTimeout(ok,300));}while(Date.now()<end);
         if(!connected)throw Error(a.name+' 未连通');}
       const {stdout}=await promisify(execFile)(path.join(root,'runtime/node.exe'),[path.join(here,'cli.mjs'),'connect',id],{windowsHide:true,encoding:'utf8'});
-      const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
+      const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({id:a.id,name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
     case 'tab':select(Number(value));return;
     case 'newTab':create('about:blank');return;
     case 'navigate':{const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}

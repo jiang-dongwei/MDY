@@ -10,18 +10,21 @@ export function isDuplicateNodeRequestRejection(error) {
 const listPath = kind => '/api/records/' + (kind === 'project' ? 'projects' : 'tasks');
 export const projectRecordFields = ['kind','referenceNumber','shortName','customerGroupName','internalGroupName','projectGroupName','owner','category','status','startDate','targetDate','note'];
 export const taskRecordFields = ['projectId','type','subject','boardName','owner','status','completedAt','targetDate','content','deliverable','note'];
+export function taskTitle(payload, before) {
+ if(typeof before?.title==='string' && payload.type===before.type && payload.subject===before.subject) return before.title;
+ return payload.type+'_'+payload.subject;
+}
 export function matchesRecord(record, payload, task = false, before = null) {
  return Object.entries(payload).every(([key, value]) => {
   const observed = record?.[key];
   if(task && ['subject','title'].includes(key) && typeof value === 'string' && typeof observed === 'string') {
+   if(key==='title' && typeof before?.title==='string' && before.type===payload.type && before.subject===payload.subject)
+    return observed===before.title;
    const requested = value.trim(), actual = observed.trim();
    if(actual===requested) return true;
    // The MDY records service can normalize the separator in its generated task title.
    if(key!=='title' || typeof payload.type!=='string') return false;
-   // Status edits may retain a legacy title when both naming inputs are unchanged.
-   if(before && payload.type===before.type && payload.subject===before.subject && observed===before.title) return true;
-   const prefix=payload.type+'-';
-   return requested.startsWith(prefix) && actual===payload.type+'_'+requested.slice(prefix.length);
+   return requested===payload.type+'_'+payload.subject && actual===payload.type+'-'+payload.subject;
   }
   return equivalent(observed, value);
  });
@@ -67,7 +70,7 @@ export async function runRecord(request, step, envelope) {
   payload={...Object.fromEntries(Object.entries(original||{}).filter(([key])=>fields.includes(key))),...p.payload};
   if(kind==='task'){
    assert(meta.types?.includes(payload.type),'任务类型已变化，请读取 records.meta');
-   payload.title=payload.type+'-'+payload.subject;
+   payload.title=taskTitle(payload,original);
    if(payload.status)assert(meta.statuses?.includes(payload.status),'任务状态无效');
    const projects=await request('/api/records/projects');
    assert(projects.some(r=>r.id===payload.projectId),'请选择现有项目');

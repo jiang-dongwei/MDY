@@ -98,9 +98,25 @@ probe = r"""
     if(!life(enabledTest)?.hidden||life(disabledTest))throw Error('自动启动账号不匹配');
     const selection=await actions('connect',[p.id,enabledTest.id]);
     if(read(path.join(home,'workspace-access.json')).ids.length!==2)throw Error('账号选择未生效');
+    const credentials=read(path.join(enabledTest.dir,'connection.json'));
+    let loginVerified=false;
+    for(let i=0;i<24;i++){
+      const {jobId}=await call(credentials,'xutu_status',{});
+      if(jobId && (await receipt(credentials,jobId)).result?.session==='already_logged_in'){loginVerified=true;break;}
+      await new Promise(ok=>setTimeout(ok,250));
+    }
+    if(!loginVerified)throw Error('Synthetic account did not automatically sign in');
     save(path.join(enabledTest.dir,'exit-background.json'),{pid:life(enabledTest).pid});
     for(let i=0;i<100&&life(enabledTest);i++)await new Promise(ok=>setTimeout(ok,100));
 
+    const originalTab=active;
+    await actions('github');const repoTab=active;
+    const repoContents=views.get(repoTab).webContents;
+    if(!repoContents.getURL())await new Promise(ok=>{repoContents.once('did-navigate',ok);repoContents.once('did-fail-load',ok);});
+    await actions('github');
+    if(active!==repoTab||!repoContents.getURL().startsWith('https://github.com/'+settings.repository))throw Error('GitHub tab did not open or reuse repository');
+    await actions('closeTab',repoTab);
+    if(active!==originalTab)throw Error('GitHub tab did not restore original');
     const initial=active;
     await actions('newTab');
     const localServer=(await import('node:http')).createServer((_req,res)=>res.end('<title>Browser QA</title>'));
@@ -117,7 +133,11 @@ probe = r"""
     await panel.webContents.executeJavaScript('api("state").then(draw).then(()=>show("add"))');
     await panel.webContents.executeJavaScript('(()=>{const inputs=document.querySelectorAll("#body input");inputs[0].value="draft-fixture";inputs[0].dispatchEvent(new Event("input"));inputs[1].value="fixture-only";inputs[1].dispatchEvent(new Event("input"));})()');
     hidePanel();openPanel('accounts',false);
-    await panel.webContents.executeJavaScript('show(lastAccountPage)');
+    await panel.webContents.executeJavaScript('show("accounts")');
+    if(!await panel.webContents.executeJavaScript('document.querySelectorAll(".account-row").length===3 && document.querySelector(".current-account").textContent==="当前"'))throw Error('Account list did not reopen');
+    await panel.webContents.executeJavaScript('api("accounts").then(rows=>{selected=rows.find(a=>a.account==="offline-qa-b");return show("edit");})');
+    if(!await panel.webContents.executeJavaScript('document.querySelector("#body input").value==="offline-qa-b" && document.querySelector("#body input").readOnly && !document.querySelector("#body input[type=checkbox]").checked'))throw Error('Wrong account identity or automatic login setting');
+    await panel.webContents.executeJavaScript('show("add")');
     if(!await panel.webContents.executeJavaScript('document.querySelector("#body input").value==="draft-fixture"&&document.querySelector("#body input[type=password]").value==="fixture-only"'))throw Error('Draft lost');
     hidePanel();
     await updates();
@@ -139,9 +159,9 @@ probe = r"""
     const shellMarkup=await win.webContents.executeJavaScript('document.documentElement.outerHTML');
     const shellHtml=shellMarkup.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>';
     fs.writeFileSync(path.join(home,'shell.html'),shellHtml);
-    for(const key of ['connect','preferences']){
+    for(const key of ['accounts','connect','preferences']){
       await panel.webContents.executeJavaScript('show('+JSON.stringify(key)+')');
-      const dom=await panel.webContents.executeJavaScript('document.documentElement.outerHTML');
+      const dom=await panel.webContents.executeJavaScript('(()=>{const copy=document.documentElement.cloneNode(true);const flags=[...document.querySelectorAll("input[type=checkbox]")];copy.querySelectorAll("input[type=checkbox]").forEach((n,i)=>n.toggleAttribute("checked",flags[i].checked));return copy.outerHTML;})()');
       fs.writeFileSync(path.join(home,key+'.html'),dom.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>');
     }
     await panel.webContents.executeJavaScript('(()=>{const t=document.querySelector("textarea");t.value="fixture-only";t.dispatchEvent(new Event("input"));})()');
@@ -150,8 +170,24 @@ probe = r"""
     await actions('upgrade',release.version);
     }
 """
+login_fixture = r"""
+  if(qa){
+    let actor=null;
+    const loginPage='<form id="cloudLoginForm" method="post"><input name="account"><input name="password" type="password"><button>Login</button></form><script>cloudLoginForm.onsubmit=async e=>{e.preventDefault();await fetch("/qa-login",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(cloudLoginForm)))});};</script>';
+    session.fromPartition('persist:plan').protocol.handle('https',async req=>{
+      const url=new URL(req.url);
+      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/qa-login'){
+        const form=await req.json();
+        if(form.account==='offline-qa-a'&&form.password==='offline-password-qa')actor=form.account;
+        return Response.json({ok:!!actor});
+      }
+      if(url.pathname.startsWith('/api/'))return Response.json({actor});
+      return new Response(url.hostname==='plan.fpgabbs.cn'?loginPage:'<title>Repository</title>',{headers:{'Content-Type':'text/html'}});
+    });
+  }
+"""
 for before, after in [
-    ("  win=new BrowserWindow(", "  if(qa&&hidden)session.fromPartition('persist:plan').protocol.handle('https',req=>new URL(req.url).pathname.startsWith('/api/')?Response.json({actor:null}):new Response('<!doctype html><title>Offline fixture</title>',{headers:{'Content-Type':'text/html'}}));\n  win=new BrowserWindow("),
+    ("  win=new BrowserWindow(", login_fixture+"  win=new BrowserWindow("),
     ("release=await checkUpdates();", "release=await checkUpdates(undefined,async()=>Response.json([" + json.dumps(release) + "]));"),
     ("download(release,path.join(home,'downloads'))", "download(release,path.join(home,'downloads'),async()=>new Response((await import('node:stream')).Readable.toWeb(fs.createReadStream(" + json.dumps(str(component)) + "))))"),
     ("spawn(file,['--update','--wait-pid'", "spawn(file,['--test-install','--update','--wait-pid'"),
@@ -208,7 +244,7 @@ assert personal.read_bytes()==personal_before
 gateway.stdin.close()
 gateway.wait(10)
 edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
-for source,name,width,height in [('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
+for source,name,width,height in [('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
     run(edge,'--headless','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
 (evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
     "窗口隐藏": True, "账号保留": True, "组件包SHA256": sha, "更新面板": read(root / "update-proof.json")}, ensure_ascii=False, indent=2), encoding="utf-8")

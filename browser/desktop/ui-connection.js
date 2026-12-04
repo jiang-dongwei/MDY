@@ -1,22 +1,46 @@
-let lastConnection;
+const sessionLabels=new Map();
+let applyingScope=null;
 cards.set('connect',async()=>{
+  const list=el('div');list.className='account-list';$('body').append(list);
   const [accounts,granted]=await Promise.all([api('accounts'),api('accessIds')]);
-  if(section!=='connect')return;
-  const choices=accounts.map(a=>{
-    if(accounts.length===1){note(a.account||a.name);return [a.id,{checked:true}];}
-    const row=check(a.account||a.name,choicesById.get(a.id)??(granted.length?granted.includes(a.id):a.id===state.id));
-    row.onchange=()=>choicesById.set(a.id,row.checked);
-    return [a.id,row];
-  });
-  const result=el('div');result.className='session-result';result.setAttribute('role','status');$('body').append(result);
-  const render=r=>{result.replaceChildren();if(!r)return;
-    for(const session of r.sessions){const row=el('div');row.append(el('b',session.name),el('span',session.state));result.append(row);}
-    result.append(el('p',r.message));};
-  render(lastConnection);
-  const connect=async()=>{result.textContent='正在读取账号连接回执…';
-    try{lastConnection=await api('connect',choices.filter(([,item])=>item.checked).map(([id])=>id));render(lastConnection);}
-    catch(e){result.replaceChildren();throw e;}};
-  const test=button(accounts.length===1?'重新检测':'连接所选账号',connect,true);
+  if(!list.isConnected)return;
+  const choices=[];
+  for(const account of accounts){
+    const row=el('label'), name=el('span',loginName(account)||account.name), badge=el('span');
+    row.className='scope-row';name.className='identity';badge.className='scope-state';
+    const selector=el('input');selector.type='checkbox';
+    selector.checked=accounts.length===1 || (choicesById.get(account.id)??(granted.length?granted.includes(account.id):account.id===state.id));
+    selector.hidden=accounts.length===1;selector.disabled=accounts.length===1;
+    choices.push({id:account.id,selector,badge});
+    selector.onchange=()=>{choicesById.set(account.id,selector.checked);refresh();};
+    row.append(selector,name,badge);list.append(row);
+  }
+  let activeIds=granted;
+  const action=button('连接',async()=>{
+    if(applyingScope)return;
+    const ids=choices.filter(c=>c.selector.checked).map(c=>c.id);
+    applyingScope=api('connect',ids);
+    const operation=applyingScope;refresh();
+    try{
+      const result=await operation;
+      activeIds=ids;sessionLabels.clear();
+      for(const session of result.sessions)sessionLabels.set(session.id,session.state);
+      if(!result.registered&&ids.length&&list.isConnected)status(result.message);
+    }finally{applyingScope=null;refresh();}
+  },true);
+  function refresh(){
+    const any=choices.some(c=>c.selector.checked);
+    for(const {id,selector,badge} of choices){
+      selector.disabled=!!applyingScope||accounts.length===1;
+      badge.textContent=applyingScope&&selector.checked?'连接中…':activeIds.includes(id)?(sessionLabels.get(id)||'已授权'):'未连接';
+    }
+    action.textContent=applyingScope?'连接中…':any?'连接':'断开连接';
+    action.disabled=!!applyingScope||(!any&&!activeIds.length);
+  }
   button('复制 AI 连接配置',async()=>status(await api('copyConfig')));
-  if(accounts.length===1){test.disabled=true;try{await connect();}finally{test.disabled=false;}}
+  refresh();
+  if(applyingScope){
+    try{await applyingScope;}catch{}
+    if(list.isConnected){activeIds=await api('accessIds');refresh();}
+  }
 });

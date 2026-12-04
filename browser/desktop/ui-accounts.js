@@ -1,19 +1,53 @@
-async function accountCard(key){
-  if(key==='accounts'){
-    const rows=await api('accounts');if(section!==key)return;
-    for(const a of rows){button((a.account||a.name)+(a.id===state.id?' · 当前':'')+(a.enabled?' · 自动登录':''),async()=>{selected=a;await show('edit');});}
-    button('添加账号',()=>show('add'),true);return;
-  }
-  if(key==='add'||key==='edit'){
-    const a=key==='edit'?selected:null,draftKey=a?.id||'new',draft=drafts.get(draftKey);
-    const user=input('计划站账号',draft?.account??a?.account??''),password=input('密码',draft?.password||'','password');
-    if(a?.locked)password.placeholder='请重新输入此账号的密码';
-    else if(a?.saved)password.placeholder='已保存，留空沿用';
-    const enabled=check('启动时自动登录',draft?.enabled??a?.enabled??true);
-    const remember=()=>drafts.set(draftKey,{account:user.value,password:password.value,enabled:enabled.checked});user.oninput=password.oninput=enabled.onchange=remember;
-    button('保存',async()=>{await api(a?'saveAccount':'add',{id:a?.id,account:user.value,password:password.value,enabled:enabled.checked});drafts.delete(draftKey);password.value='';await show('accounts');status('已保存');},true);
-    if(a&&a.id!==state.id)button('打开此账号',()=>api('account',a.id));
-    button('返回账号',()=>show('accounts'));return;
-  }
+function loginName(account){
+  return account.account || (/^[a-zA-Z0-9._@-]{1,100}$/.test(account.name) ? account.name : '');
 }
-for(const key of ['accounts','edit','add'])cards.set(key,()=>accountCard(key));
+
+async function listAccounts(){
+  const body=$('body'), list=el('div');
+  list.className='account-list';
+  body.append(list);
+  const accounts=await api('accounts');
+  if(!list.isConnected)return;
+  for(const account of accounts){
+    const name=loginName(account)||account.name, current=account.id===state.id;
+    const row=el('div'), identity=el('span',name);
+    row.className='account-row';identity.className='identity';identity.title=name;
+    row.append(identity);
+    if(current){
+      const badge=el('span','当前');badge.className='current-account';row.append(badge);
+    }else{
+      row.append(actionButton('切换',async()=>{await api('account',account.id);await api('dismiss');}));
+    }
+    const edit=actionButton('编辑',()=>{selected=account;return show('edit');});
+    edit.setAttribute('aria-label','编辑 '+name);
+    row.append(edit);list.append(row);
+  }
+  button('＋ 添加账号',()=>show('add'),true);
+}
+
+function editAccount(account){
+  const key=account?.id||'new', draft=drafts.get(key);
+  const known=account?loginName(account):'';
+  const user=input('账号',draft?.account??known);
+  user.readOnly=!!(account?.saved&&known);
+  const password=input('密码',draft?.password||'','password');
+  if(account?.locked)password.placeholder='重新输入密码';
+  else if(account?.saved)password.placeholder='已保存';
+  const enabled=check('启动时自动登录',draft?.enabled??account?.enabled??true);
+  const save=button('保存',async()=>{
+    await api(account?'saveAccount':'add',{id:account?.id,account:user.value.trim(),password:password.value,enabled:enabled.checked});
+    drafts.delete(key);password.value='';
+    if(save.isConnected){await show('accounts');status('已保存');}
+  },true);
+  function refresh(){
+    save.disabled=!/^[a-zA-Z0-9._@-]{1,100}$/.test(user.value.trim()) ||
+      (!password.value&&(!account?.saved||account.locked));
+  }
+  function remember(){
+    drafts.set(key,{account:user.value,password:password.value,enabled:enabled.checked});refresh();
+  }
+  user.oninput=password.oninput=enabled.onchange=remember;refresh();
+}
+cards.set('accounts',listAccounts);
+cards.set('edit',()=>editAccount(selected));
+cards.set('add',()=>editAccount(null));
