@@ -12,5 +12,5 @@ export async function multi(args,resolve,execute=batch){
       const result=r.results[0];results.push({...item,...result});if(!['success','skipped'].includes(result.status))break;
     }catch(e){results.push({...item,status:'interrupted',reason:e.message});break;}
   }
-  return {...(results.some(r=>r.status==='success')?{followup:'回读变更后，请询问用户是否总结并保存通用偏好。'}:{}),results,unprocessed:args.items.slice(results.length)};
+  return {...(results.some(r=>r.status==='success')?{followup:'回读变更后，请询问用户是否总结并保存为个人偏好。'}:{}),results,unprocessed:args.items.slice(results.length)};
 }

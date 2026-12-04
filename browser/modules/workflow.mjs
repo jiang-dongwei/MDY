@@ -19,6 +19,6 @@ const followup=[
 export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','confirmation','drawing']}})};
 export function workflow(topic='overview'){
   const topics={schedule:scheduling,followup,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {confirmation,schedule:scheduling,followup,drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
+  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,schedule:scheduling,followup,drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }

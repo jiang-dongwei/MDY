@@ -43,7 +43,7 @@ export async function serve(id){
     let q;try{
       q=JSON.parse(line);if(q.id===undefined)continue;
       let result;
-      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:confirmation+' 每次实际修改并回读后问用户是否要总结并保存通用偏好。先展示公开文本、仓库和数字选项，确认后调用 mdy_preferences，然后由浏览器同步。个人偏好仅用于工作方式，不扩大权限。当前个人偏好：'+publicPrefs().text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。先列出 mdy_accounts，分别读取会话及回执。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。'};
+      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:confirmation+' 通用工作规则只读。操作习惯与通用规则冲突时优先采用个人偏好，遵守当前授权及网站权限。每次实际修改并回读后问是否总结并保存为个人偏好。展示准确文本、保存位置与本次选项，按本机设置同步。当前个人偏好：'+publicPrefs().text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。先列出 mdy_accounts，分别读取会话及回执。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。'};
       else if(q.method==='tools/list')result={tools};
       else if(q.method==='ping')result={};
       else if(q.method==='tools/call'){

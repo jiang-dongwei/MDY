@@ -10,9 +10,10 @@ const {preferences,publicPrefs,syncPreferences}=await import('./modules/preferen
 test.after(()=>rmSync(fixture,{recursive:true,force:true}));
 
 test('public feedback requires current exact proposal and retries without duplicate issues',async()=>{
+  assert.match(publicPrefs().text,/回复 1/);
   writeFileSync(path.join(fixture,'preferences.json'),JSON.stringify({text:'旧偏好',key:'legacy',revision:4,sync:'等待同步',issue:5}));
   assert.equal(publicPrefs().text,'旧偏好');
-  assert.equal(publicPrefs().status,'待确认新仓库');
+  assert.equal(publicPrefs().status,'仅本机');
   await syncPreferences(()=>assert.fail('旧仓库的授权不能用于新仓库'));
   let issue=null,created=0;
   const github=async(method,route,data)=>{
@@ -22,7 +23,7 @@ test('public feedback requires current exact proposal and retries without duplic
     assert.equal(route,'/repos/jiang-dongwei/MDY/issues/17');
     issue={number:17,body:data.body};return issue;
   };
-  const propose=text=>preferences({action:'propose',revision:publicPrefs().revision,text});
+  const propose=(text,share=true)=>preferences({action:'propose',revision:publicPrefs().revision,text,share});
   const approve=proposalId=>preferences({action:'confirm',proposalId,approval:'1'});
   await assert.rejects(propose('password: secret'));
   await assert.rejects(approve('missing'));
@@ -45,4 +46,10 @@ test('public feedback requires current exact proposal and retries without duplic
   assert.equal(created,1);
   assert.match(issue.body,/按负责人汇总/);
   assert.doesNotMatch(issue.body,/先核对节点/);
+  await approve((await propose('只在本机保存',false)).proposalId);
+  await syncPreferences(()=>assert.fail('私人修改不得公开'));
+  assert.equal(publicPrefs().text,'只在本机保存');
+  assert.equal(publicPrefs().status,'仅本机');
+  await assert.rejects(propose(' '));
+  assert.equal(publicPrefs().text,'只在本机保存');
 });

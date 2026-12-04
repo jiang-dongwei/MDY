@@ -50,6 +50,9 @@ run(installer, "--test-install")
 assert 'mdy-workspace' in (Path(env['CODEX_HOME'])/'config.toml').read_text(encoding='utf-8')
 assert read(root/'mcp-config.json')['mcpServers']['mdy-workspace']['command']==str(root/'CodexBridge.exe')
 version = (root / "current").read_text().strip()
+personal = root / "personal-preferences.json"
+personal.write_text(json.dumps({"text":"保留我的数字回复","share":False,"revision":7,"repository":"jiang-dongwei/MDY","sync":"仅本机"},ensure_ascii=False),encoding="utf-8")
+personal_before = personal.read_bytes()
 current_dir = root / "versions" / version
 old = "0.8.9"
 old_dir = root / "versions" / old
@@ -165,7 +168,9 @@ try:
     if (profile / "last-error.json").exists():
         raise RuntimeError(read(profile / "last-error.json"))
     child.wait(15)
-    assert request("initialize",2)["serverInfo"]["version"] == version
+    init=request("initialize",2)
+    assert init["serverInfo"]["version"] == version and "保留我的数字回复" in init["instructions"]
+    assert personal.read_bytes()==personal_before
     assert any(t["name"]=="mdy_batch" for t in request("tools/list",3)["tools"])
     assert (root / "previous").read_text().strip() == old
     assert read(profile / "profile.json") == profile_before
@@ -192,6 +197,7 @@ run(root / "MDYPlan.exe", "--rollback", "--qa-no-launch")
 assert (root / "current").read_text().strip() == old and (root / "previous").read_text().strip() == version
 assert read(profile / "profile.json") == profile_before
 assert request("initialize",4)["serverInfo"]["version"] == old
+assert personal.read_bytes()==personal_before
 gateway.stdin.close()
 gateway.wait(10)
 edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'

@@ -140,7 +140,7 @@ async function actions(op,value){
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':{const file=path.join(home,'workspace-access.json');return fs.existsSync(file)?read(file).ids:[];}
     case 'prefsRead':return publicPrefs();
-    case 'prefsSave':{const draft=await preferences({action:'propose',text:value.text,revision:value.revision});await preferences({action:'confirm',approval:'保存并同步',proposalId:draft.proposalId});await syncPreferences(github);return publicPrefs();}
+    case 'prefsSave':{const draft=await preferences({action:'propose',text:value.text,share:value.share,revision:value.revision});await preferences({action:'confirm',approval:'保存并同步',proposalId:draft.proposalId});await syncPreferences(github);return publicPrefs();}
     case 'prefsToken':setToken(value);await syncPreferences(github);return publicPrefs();
     case 'prefsRetry':await syncPreferences(github);return publicPrefs();
     case 'connect':{
