@@ -1,0 +1,219 @@
+import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createRelay} from '../../mcp/relay.mjs';
+import {VERSION as terminalVersion} from '../../extension/core.js';
+import {address,highlights} from './navigation.mjs';
+import {loginInfo,saveLogin} from './accounts.mjs';
+import {attachTerminal} from './host.mjs';
+import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
+import {checkUpdates,download,preparedFile} from '../updates.mjs';
+import {clientConfig} from '../client-setup.mjs';
+import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mjs';
+import {github,setToken} from './github.mjs';
+const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
+const origin='https://plan.fpgabbs.cn',start=origin+'/workspace.html#projectTodos';
+const id=process.argv.find(a=>/^[0-9a-f]{12}$/.test(a));
+const qa=process.argv.includes('--smoke') && path.basename(home).startsWith('mdy-browser-qa-');
+const p=profile(id);
+let hidden=process.argv.includes('--background');
+let owner=Number(process.argv.find(a=>a.startsWith('--owner='))?.slice(8));
+let staged=null,prompting=false,panel=null,panelKey='',panelHeight=178;
+const logs=path.join(p.dir,'activity.json');
+function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...rows.slice(-79),{time:new Date().toISOString(),text}]);}
+function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
+function life(a){try{const d=read(path.join(a.dir,'window.json'));return alive(d.pid)?d:null;}catch{return null;}}
+function writeLife(){save(path.join(p.dir,'window.json'),{pid:process.pid,hidden});}
+function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
+function retired(){return path.join(p.dir,'exit-background.json');}
+function launchEnabled(){for(const a of profiles())if(a.id!==id&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
+function maybeNotify(){if(!staged||prompting||!win?.isFocused()||!win.isVisible()||win.isMinimized())return;
+  const file=path.join(home,'last-update-notice.json');
+  if(fs.existsSync(file)&&read(file).version===staged.version)return;
+  if(drawer)return;
+  save(file,{version:staged.version});prompting=true;openPanel('updates',false);
+  panel.webContents.send('desk:notice',{version:staged.version,notes:highlights(staged.notes)});
+}
+app.setPath('userData',path.join(p.dir,'browser-data'));
+app.setName('MDY 计划站');Menu.setApplicationMenu(null);
+let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
+const views=new Map(), timers=[], recentTabs=new Set();
+const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
+function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
+function model(){return {id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
+  active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
+  version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
+function broadcast(){if(!win||win.isDestroyed())return;const state=model();
+  for(const wc of [win.webContents,panel?.webContents])if(wc&&!wc.isDestroyed())wc.send('desk:state',state);}
+function positionPanel(){
+  if(!panel||!win||win.isDestroyed())return;
+  const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-98),width=Math.min(292,w-68);
+  const y=panelKey==='settings'?h-height-8:panelKey==='updates'?h-height-55:panelKey==='accounts'?145:panelKey==='preferences'?197:91;
+  panel.setBounds({x:w-52-width-5,y:Math.max(85,Math.min(h-height-6,y)),width,height});
+}
+function openPanel(key,display=true){
+  if(!panel)return;
+  panelKey=key;drawer=true;positionPanel();win.contentView.addChildView(panel);panel.setVisible(true);if(!qa)panel.webContents.focus();
+  if(display){panel.webContents.send('desk:panel',key);}
+}
+function hidePanel(){
+  if(!drawer||!panel)return;
+  drawer=false;prompting=false;panel.setVisible(false);panel.webContents.send('desk:hidden');
+}
+
+function layout(){if(!win||win.isDestroyed())return;const [w,h]=win.getContentSize();
+  const width=52;positionPanel();
+  const v=views.get(active);if(v)v.setBounds({x:0,y:82,width:Math.max(0,w-width),height:Math.max(0,h-82)});}
+function select(id){if(!views.has(id))throw Error('标签已关闭');if(active&&views.has(active))win.contentView.removeChildView(views.get(active));
+  recentTabs.delete(id);recentTabs.add(id);
+  active=id;win.contentView.addChildView(views.get(id));if(drawer)win.contentView.addChildView(panel);layout();broadcast();}
+function create(url){
+  if(url!=='about:blank')url=address(url);const v=new WebContentsView({webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+  const wc=v.webContents;views.set(wc.id,v);select(wc.id);
+  for(const name of ['will-navigate','will-redirect'])wc.on(name,(e,url)=>{if(!/^https?:\/\//i.test(url)&&url!=='about:blank')e.preventDefault();});
+  wc.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url)||url==='about:blank')setImmediate(()=>create(url));return {action:'deny'};});
+  wc.on('focus',hidePanel);wc.on('page-title-updated',broadcast);wc.on('did-navigate',broadcast);wc.on('did-navigate-in-page',broadcast);
+  wc.on('before-input-event',(event,input)=>keyboard(event,input));wc.on('did-finish-load',()=>{if(siteURL(wc.getURL())){
+    terminal?.loaded(wc.id);syncSidebar(wc.id).catch(()=>{});}broadcast();});
+  wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3)win.webContents.send('desk:state',{...model(),error:'网页加载失败，可从地址栏刷新。'});});
+  wc.loadURL(url).catch(()=>{});return wc.id;
+}
+async function syncSidebar(id){const hide=(await terminal.local.get('hideSidebar')).hideSidebar===true;
+  return terminal.run(id,'document.documentElement.classList.toggle("mdy-hide-legacy-sidebar",'+hide+');if(!document.getElementById("mdy-desktop-legacy")){const s=document.createElement("style");s.id="mdy-desktop-legacy";s.textContent="html.mdy-hide-legacy-sidebar{--file-space:0px!important}html.mdy-hide-legacy-sidebar #fileSidebar{display:none!important}";document.head.append(s);}');}
+function current(){if(!active)throw Error('请先打开计划站');return active;}
+function keyboard(event,input){
+  if(input.type!=='keyDown')return;
+  const key=input.key.toLowerCase();
+  if(input.control&&['l','t','w','r','tab'].includes(key)){
+    event.preventDefault();
+    if(key==='l'){win.webContents.focus();win.webContents.send('desk:address');}
+    if(key==='t'){create('about:blank');win.webContents.focus();win.webContents.send('desk:address');}
+    if(key==='w')actions('closeTab',active);
+    if(key==='r')actions('refresh');
+    if(key==='tab'){const ids=[...views.keys()];select(ids[(ids.indexOf(active)+(input.shift?-1:1)+ids.length)%ids.length]);}
+  }else if(input.alt&&['arrowleft','arrowright'].includes(key)){
+    event.preventDefault();actions(key==='arrowleft'?'back':'forward');
+  }
+}
+async function updates(){if(checking)return checking;checking=(async()=>{
+  try{release=await checkUpdates();lastCheck=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    if(!release)staged=null;
+    else if(staged?.version!==release.version||staged?.digest!==release.digest){
+      const folder=path.join(home,'downloads');
+      const file=await preparedFile(release,folder)||await download(release,path.join(home,'downloads'));
+      await promisify(execFile)(file,['--prepare-only'],{windowsHide:true,timeout:180000});
+      save(path.join(folder,'prepared-'+release.digest+'.json'),{file});staged={...release,file};log('新版 '+release.version+' 已下载并校验');
+    }
+    checkError='';
+  }catch(e){checkError=e.message;}
+})().finally(()=>{checking=null;broadcast();maybeNotify();});broadcast();return checking;}
+function spawnAccount(pid,background=false){
+  const args=[dir,pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
+  spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true}).unref();
+}
+async function prepareRestart(){
+  const others=profiles().filter(a=>a.id!==id&&life(a));
+  saveTabs();save(path.join(home,'restart-accounts.json'),{active:id,others:others.filter(a=>!life(a)?.hidden).map(a=>a.id)});
+  for(const a of others)save(path.join(a.dir,'exit-background.json'),{pid:life(a)?.pid,restart:true});
+  for(let i=0;i<100&&others.some(a=>life(a));i++)await new Promise(ok=>setTimeout(ok,100));
+  if(others.some(a=>life(a)))throw Error('后台账号正在退出，请稍后重试');
+}
+async function actions(op,value){
+  switch(op){
+    case 'state': return model();
+    case 'panel': if(value===panelKey&&drawer)hidePanel();else openPanel(value);return;
+    case 'dismiss':hidePanel();return;
+    case 'resizePanel':panelHeight=Math.max(92,Math.min(410,Number(value)||178));positionPanel();return;
+    case 'updates': await updates();return model();
+    case 'accounts':return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a)}));
+    case 'account': {const a=profile(value);if(a.id!==id)spawnAccount(a.id);return;}
+    case 'add': {if(!value.account?.trim()||!value.password||value.password.length>300||!/^[a-zA-Z0-9._@-]{1,100}$/.test(value.account.trim()))throw Error('请填写有效账号和密码');
+      if(profiles().some(x=>loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');
+      const a=profiles().length===1&&!loginInfo(p).saved?p:createProfile(value.name||value.account);saveLogin(a,value);if(value.enabled&&a.id!==id)spawnAccount(a.id,true);if(value.enabled&&a.id===id)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);broadcast();return a.id;}
+    case 'saveAccount':{const a=profile(value.id);if(profiles().some(x=>x.id!==a.id&&loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');saveLogin(a,value);
+      if(a.id===id&&value.enabled){const v=[...views.values()].find(v=>siteURL(v.webContents.getURL()));if(v)terminal.loaded(v.webContents.id);}
+      if(a.id!==id&&value.enabled)spawnAccount(a.id,true);return;}
+    case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
+    case 'accessIds':{const file=path.join(home,'workspace-access.json');return fs.existsSync(file)?read(file).ids:[];}
+    case 'prefsRead':return publicPrefs();
+    case 'prefsSave':{const draft=await preferences({action:'propose',text:value.text,revision:value.revision});await preferences({action:'confirm',approval:'保存并同步',proposalId:draft.proposalId});await syncPreferences(github);return publicPrefs();}
+    case 'prefsToken':setToken(value);await syncPreferences(github);return publicPrefs();
+    case 'prefsRetry':await syncPreferences(github);return publicPrefs();
+    case 'connect':{
+      if(!Array.isArray(value)||!value.length)throw Error('请选择账号');
+      const selected=[...new Set(value)].map(profile);
+      if(selected.some(a=>a.id===id)&&![...views.values()].some(v=>siteURL(v.webContents.getURL())))create(start);
+      for(const a of selected)if(a.id!==id&&!life(a))spawnAccount(a.id,true);
+      const sessions=[];
+      for(const a of selected){const end=Date.now()+18000;let connected=false;
+        do{try{const cfg=read(path.join(a.dir,'connection.json'));const j=await call(cfg,'xutu_status',{});if(j.jobId){const r=await receipt(cfg,j.jobId);if(r.result?.bridge==='connected'){sessions.push(r.result.session==='already_logged_in'?'已登录':'请在计划站核对登录');connected=true;break;}}}catch{}
+          await new Promise(ok=>setTimeout(ok,300));}while(Date.now()<end);
+        if(!connected)throw Error(a.name+' 未连通');}
+      const {stdout}=await promisify(execFile)(path.join(root,'runtime/node.exe'),[path.join(here,'cli.mjs'),'connect',id],{windowsHide:true,encoding:'utf8'});
+      const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
+    case 'tab':select(Number(value));return;
+    case 'newTab':create('about:blank');return;
+    case 'navigate':{const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
+    case 'refresh':views.get(current()).webContents.reload();return;
+    case 'back':case 'forward':{const h=views.get(current()).webContents.navigationHistory;if(op==='back'&&h.canGoBack())h.goBack();if(op==='forward'&&h.canGoForward())h.goForward();return;}
+    case 'closeTab':{const tab=Number(value)||active,v=views.get(tab);if(!v)return;
+      if(views.size===1)create('about:blank');
+      recentTabs.delete(tab);
+      if(tab===active)select([...recentTabs].at(-1));
+      views.delete(tab);v.webContents.close();broadcast();return;}
+    case 'logs':return fs.existsSync(logs)?read(logs):[];
+    case 'dismissNotice':hidePanel();return;
+    case 'preferences': return {hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
+    case 'hideSidebar': await terminal.local.set({hideSidebar:value===true});await Promise.all([...views.keys()].map(id=>syncSidebar(id).catch(()=>{})));return;
+    case 'upgrade': {if(!staged||staged.version!==value)throw Error('更新尚未准备好');
+      const file=await preparedFile(staged,path.join(home,'downloads'));if(!file){staged=null;throw Error('安装包已改变，请重新检查更新');}
+      await prepareRestart();spawn(file,['--update','--wait-pid',String(process.pid)],{detached:true,stdio:'ignore',windowsHide:true}).unref();setImmediate(()=>app.quit());return;}
+    case 'rollback': {if(!fs.existsSync(path.join(home,'previous')))throw Error('没有可用的上一版本');
+      const {response}=await (await import('electron')).dialog.showMessageBox(win,{type:'question',buttons:['取消','切回上一版'],defaultId:0,cancelId:0,message:'请先保存当前页面。关闭本窗口并切回上一个版本？'});
+      if(response===1){await prepareRestart();spawn(path.join(home,'MDYPlan.exe'),['--rollback','--wait-pid',String(process.pid)],{detached:true,stdio:'ignore',windowsHide:true}).unref();setImmediate(()=>app.quit());}return;}
+    default: throw Error('未知控件');
+  }
+}
+async function boot(){
+  const lock=path.join(p.dir,'session.lock');fs.mkdirSync(path.dirname(app.getPath('userData')),{recursive:true});
+  if(!app.requestSingleInstanceLock()){app.quit();return;}
+  app.on('second-instance',(_e,args)=>{if(args.includes('--background')){if(terminal)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);return;}
+    if(win&&!qa){const wasHidden=hidden;hidden=false;owner=0;writeLife();if(wasHidden)updates();win.show();win.restore();win.focus();if(args.includes('--launch-group'))launchEnabled();}});
+  if(qa)app.commandLine.appendSwitch('disable-gpu');
+  await app.whenReady();
+  fs.writeFileSync(lock,String(process.pid));
+  const file=path.join(p.dir,'connection.json');
+  const cfg=fs.existsSync(file)?read(file):{clientToken:randomBytes(32).toString('hex'),bridgeToken:randomBytes(32).toString('hex'),bridgeId:randomUUID()};
+  relay=createRelay({...cfg,checkRelease:async()=>{if(terminalVersion!==settings.terminalVersion)throw Error('本机组件版本不匹配');}}).server;
+  await new Promise((ok,fail)=>{relay.once('error',fail);relay.listen(0,'127.0.0.1',ok);});
+  cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
+  session.fromPartition('persist:plan').setPermissionRequestHandler((_wc,_perm,cb)=>cb(false));
+  win=new BrowserWindow({width:1380,height:880,minWidth:740,minHeight:580,title:'MDY 计划站 · '+p.name,show:false,backgroundColor:'#f6f8f7',icon:path.join(dir,'plan.ico'),webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  panel.setBackgroundColor('#00000000');panel.setBorderRadius?.(13);panel.setVisible(false);
+  panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));panel.webContents.on('will-navigate',e=>e.preventDefault());
+  win.on('blur',hidePanel);win.webContents.on('focus',()=>{if(!prompting)hidePanel();});
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
+  win.webContents.on('before-input-event',keyboard);win.on('resize',layout);
+  win.on('focus',()=>{broadcast();maybeNotify();});win.on('closed',()=>{if(panel&&!panel.webContents.isDestroyed())panel.webContents.close();for(const v of views.values())if(!v.webContents.isDestroyed())v.webContents.close();views.clear();app.quit();});
+  terminal=await attachTerminal(p,{url:cfg.url,token:cfg.bridgeToken,bridgeId:cfg.bridgeId,enabled:true},views,()=>active,select,create);
+  ipcMain.handle('desk:action',(event,op,val)=>{if(![win.webContents,panel.webContents].includes(event.sender)||event.senderFrame!==event.sender.mainFrame||![localPage,localPage+'?panel=1'].includes(event.senderFrame.url))throw Error('未知面板');return actions(op,val);});
+  await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
+  const tabsFile=path.join(p.dir,'restart-tabs.json');
+  if(fs.existsSync(tabsFile)){const restored=read(tabsFile);fs.rmSync(tabsFile);const ids=restored.urls.map(create);if(ids.length)select(ids[restored.index]||ids[0]);else create(start);}else create(start);
+  writeLife();log(hidden?'后台账号已启动':'浏览器已启动');
+  if(!qa&&!hidden)win.show();
+  if(process.argv.includes('--launch-group')){launchEnabled();const re=process.argv.find(a=>a.startsWith('--restore='));if(re)for(const rid of re.slice(10).split(',').filter(Boolean))if(rid!==id&&!life(profile(rid)))spawnAccount(rid,true);}
+  timers.push(setInterval(()=>{const stop=fs.existsSync(retired())?read(retired()):null;if(stop?.pid===process.pid){if(stop.restart)saveTabs();app.quit();}else if(hidden&&owner&&!alive(owner))app.quit();},500));
+  if(!hidden){updates();syncPreferences(github).catch(()=>{});}
+  timers.push(setInterval(()=>{if(!hidden)syncPreferences(github).catch(()=>{});},30000));timers.push(setInterval(()=>{if(!hidden)updates();},30*60*1000));
+  if(qa){const qaFile=path.join(p.dir,'qa-ui.json');
+    const evaluate=async()=>{const result=await win.webContents.executeJavaScript('({width:document.getElementById("rail").getBoundingClientRect().width,address:!!document.getElementById("address"),tabs:!!document.getElementById("tabs"),controls:[...document.querySelectorAll("[data-op]")].map(b=>b.dataset.op)})');save(qaFile,{...result,visible:win.isVisible(),embedded:views.size,native:true});};await evaluate();
+    timers.push(setInterval(()=>{if(fs.existsSync(path.join(p.dir,'qa-close')))app.quit();},250));}
+}
+app.on('will-quit',()=>{if(didQuit)return;didQuit=true;if(life(p)?.pid===process.pid)fs.rmSync(path.join(p.dir,'window.json'),{force:true});timers.forEach(clearInterval);relay?.close();const lock=path.join(p.dir,'session.lock');if(fs.existsSync(lock)&&fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock);});
+boot().catch(e=>{save(path.join(p.dir,'last-error.json'),{error:e.message});app.exit(1);});

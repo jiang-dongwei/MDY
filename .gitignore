@@ -4,3 +4,7 @@ node_modules/
 .env*
 compatibility-report.json
 .context/
+
+# Machine-specific recovery receipts must never ship.
+/extension/local-task-recovery.js
+__pycache__/

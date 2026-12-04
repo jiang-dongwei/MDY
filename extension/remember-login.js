@@ -26,7 +26,7 @@ export function triggerLogin({account,password}){
 export function rememberedLogin(store,{inspectSession,submit,now=()=>Date.now()}){
  const attempts=new Map(),running=new Set();let generation=0;
  return {
-  async status(){const c=await store.get(key);return {enabled:!!c,account:c?.account||''};},
+  async status(){const c=await store.get(key);return {enabled:!!c&&c.enabled!==false,account:c?.account||''};},
   async save(account,password){
    if(typeof account!=='string'||!/^[a-zA-Z0-9._@-]{1,100}$/.test(account.trim())||typeof password!=='string'||!password||password.length>300||/[\x00]/.test(password))throw Error('请填写有效的MDY 计划站登录账号和密码。');
    await store.set(key,{account:account.trim(),password});
@@ -40,7 +40,7 @@ export function rememberedLogin(store,{inspectSession,submit,now=()=>Date.now()}
    const start=generation;
    running.add(tab.id);
    try{
-    const c=await store.get(key);if(!c)return 'disabled';
+    const c=await store.get(key);if(!c||c.enabled===false)return 'disabled';
     const s=await inspectSession(tab);
     if(s!=='logged_out'||start!==generation)return s;
     const last=attempts.get(c.account);

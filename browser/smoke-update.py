@@ -1,0 +1,202 @@
+"""Verify the installed Windows update flow with a local release fixture and invisible windows."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+parser = argparse.ArgumentParser()
+parser.add_argument("installer", type=Path)
+parser.add_argument("evidence", type=Path)
+args = parser.parse_args()
+installer = args.installer.resolve(strict=True)
+evidence = args.evidence.resolve()
+evidence.mkdir(exist_ok=True, parents=True)
+root = Path(tempfile.mkdtemp(prefix="mdy-browser-qa-update-")).resolve()
+env = {**os.environ, "MDY_BROWSER_HOME": str(root), "CODEX_HOME": str(root / "qa-codex")}
+Path(env['CODEX_HOME']).mkdir(exist_ok=True)
+flags = subprocess.CREATE_NO_WINDOW
+print("Isolated install:", root, flush=True)
+
+
+def run(*command):
+    return subprocess.run(command, env=env, creationflags=flags, capture_output=True,
+                          encoding="utf-8", timeout=90, check=True)
+
+
+def read(file):
+    return json.loads(file.read_text(encoding="utf-8-sig"))
+
+
+def wait_for(check, timeout=65):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.3)
+    raise RuntimeError("Timed out. Test files: " + str(root))
+
+
+def hidden(version_dir, account):
+    return subprocess.Popen([version_dir / "engine/MDYWorkspace.exe", version_dir / "browser/desktop",
+                             account, "--smoke"], env=env, creationflags=flags,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+run(installer, "--test-install")
+assert 'mdy-workspace' in (Path(env['CODEX_HOME'])/'config.toml').read_text(encoding='utf-8')
+assert read(root/'mcp-config.json')['mcpServers']['mdy-workspace']['command']==str(root/'CodexBridge.exe')
+version = (root / "current").read_text().strip()
+current_dir = root / "versions" / version
+old = "0.8.9"
+old_dir = root / "versions" / old
+assert current_dir.parent.resolve() == (root / "versions").resolve()
+current_dir.rename(old_dir)
+settings_file = old_dir / "browser/settings.json"
+settings = read(settings_file)
+settings["version"] = old
+settings_file.write_text(json.dumps(settings), encoding="utf-8")
+(root / "current").write_text(old)
+(old_dir / "ready").write_text(old)
+account = json.loads(run(old_dir / "runtime/node.exe", old_dir / "browser/cli.mjs", "add", "后台更新测试").stdout)["id"]
+profile = root / "profiles" / account
+profile_before = read(profile / "profile.json")
+tag = "browser-v" + version
+component = next(installer.parent.glob("MDY-Components-" + version + "-*-win-x64.exe"))
+with component.open("rb") as f:
+    sha = hashlib.file_digest(f, "sha256").hexdigest()
+release = {"tag_name": tag, "body": "后台更新测试 · 验证当前 Windows 安装包", "assets": [{
+    "name": component.name, "size": component.stat().st_size, "digest": "sha256:" + sha,
+    "browser_download_url": "https://github.com/mkiekuum/mdy-terminal/releases/download/" + tag + "/" + component.name}]}
+# Only the disposable previous-version fixture intercepts GitHub transport and suppresses relaunch.
+main_file = old_dir / "browser/desktop/main.mjs"
+source = main_file.read_text(encoding="utf-8")
+probe = r"""
+    if(!hidden){
+    if(win.isVisible())throw Error('测试窗口应隐藏');
+    const enabledTest=createProfile('自动登录测试 A'),disabledTest=createProfile('自动登录测试 B');
+    saveLogin(enabledTest,{account:'offline-qa-a',password:'offline-password-qa',enabled:true});
+    saveLogin(disabledTest,{account:'offline-qa-b',password:'offline-password-qa',enabled:false});
+    if(loginInfo(disabledTest).enabled||!loginInfo(disabledTest).saved)throw Error('关闭自动登录时密码记录错误');
+    const credPath=path.join(enabledTest.dir,'terminal');
+    if(fs.readdirSync(credPath).some(f=>fs.readFileSync(path.join(credPath,f),'utf8').includes('offline-password-qa')))throw Error('明文密码');
+    launchEnabled();
+    for(let i=0;i<150&&!life(enabledTest);i++)await new Promise(ok=>setTimeout(ok,100));
+    if(!life(enabledTest)?.hidden||life(disabledTest))throw Error('自动启动账号不匹配');
+    const selection=await actions('connect',[p.id,enabledTest.id]);
+    if(read(path.join(home,'workspace-access.json')).ids.length!==2)throw Error('账号选择未生效');
+    save(path.join(enabledTest.dir,'exit-background.json'),{pid:life(enabledTest).pid});
+    for(let i=0;i<100&&life(enabledTest);i++)await new Promise(ok=>setTimeout(ok,100));
+
+    const initial=active;
+    await actions('newTab');
+    const localServer=(await import('node:http')).createServer((_req,res)=>res.end('<title>Browser QA</title>'));
+    await new Promise(ok=>localServer.listen(0,'127.0.0.1',ok));
+    const base='http://127.0.0.1:'+localServer.address().port;
+    const wc=views.get(active).webContents;
+    async function nav(url){const loaded=new Promise(ok=>{const listener=()=>{if(wc.getURL()===url){wc.off('did-finish-load',listener);ok();}};wc.on('did-finish-load',listener);});await actions('navigate',url);await loaded;}
+    await nav(base+'/one');await nav(base+'/two');
+    if(!model().tabs.find(t=>t.id===active).back)throw Error('History missing: '+JSON.stringify(wc.navigationHistory.getAllEntries().map(e=>e.url)));
+    const navigated=new Promise(ok=>wc.once('did-navigate',ok));await actions('back');await navigated;
+    if(wc.getURL()!==base+'/one')throw Error('History did not navigate');
+    await actions('closeTab',active);localServer.close();if(active!==initial)throw Error('Original tab not restored');
+    openPanel('accounts',false);
+    await panel.webContents.executeJavaScript('api("state").then(draw).then(()=>show("add"))');
+    await panel.webContents.executeJavaScript('(()=>{const inputs=document.querySelectorAll("#body input");inputs[0].value="draft-fixture";inputs[0].dispatchEvent(new Event("input"));inputs[1].value="fixture-only";inputs[1].dispatchEvent(new Event("input"));})()');
+    hidePanel();openPanel('accounts',false);
+    await panel.webContents.executeJavaScript('show(lastAccountPage)');
+    if(!await panel.webContents.executeJavaScript('document.querySelector("#body input").value==="draft-fixture"&&document.querySelector("#body input[type=password]").value==="fixture-only"'))throw Error('Draft lost');
+    hidePanel();
+    await updates();
+    openPanel('updates',false);
+    if(prompting)throw Error('Hidden update interrupted user');
+    await panel.webContents.executeJavaScript('api("state").then(draw).then(()=>show("updates"))');
+    const proof=await panel.webContents.executeJavaScript('({text:document.getElementById("body").textContent,badge:document.getElementById("updateKey").classList.contains("has-update")})');
+    if(!proof.badge||!proof.text.includes('立即重启')||win.isVisible())throw Error('后台更新提示验证失败');
+    save(path.join(home,'update-proof.json'),{...proof,visible:win.isVisible()});
+    await new Promise(ok=>setTimeout(ok,300));
+    // Render the panel's actual DOM and stylesheet in a hidden window for a reproducible preview.
+    panel.webContents.send('desk:notice',{version:release.version,notes:['MCP 分模块更新，原连接自动切换','地址栏和多标签页','账号卡片保留未保存草稿']});
+    await new Promise(ok=>setTimeout(ok,100));
+    const markup=await panel.webContents.executeJavaScript('document.documentElement.outerHTML');
+
+    const css=fs.readFileSync(path.join(dir,'rail.css'),'utf8');
+    const html=markup.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>';
+    fs.writeFileSync(path.join(home,'update.html'),html);
+    const shellMarkup=await win.webContents.executeJavaScript('document.documentElement.outerHTML');
+    const shellHtml=shellMarkup.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>';
+    fs.writeFileSync(path.join(home,'shell.html'),shellHtml);
+    for(const key of ['connect','preferences']){
+      await panel.webContents.executeJavaScript('show('+JSON.stringify(key)+')');
+      const dom=await panel.webContents.executeJavaScript('document.documentElement.outerHTML');
+      fs.writeFileSync(path.join(home,key+'.html'),dom.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>');
+    }
+    await panel.webContents.executeJavaScript('(()=>{const t=document.querySelector("textarea");t.value="fixture-only";t.dispatchEvent(new Event("input"));})()');
+    hidePanel();openPanel('preferences',false);await panel.webContents.executeJavaScript('show("preferences")');
+    if(!await panel.webContents.executeJavaScript('document.querySelector("textarea").value==="fixture-only"'))throw Error('偏好草稿丢失');
+    await actions('upgrade',release.version);
+    }
+"""
+for before, after in [
+    ("  win=new BrowserWindow(", "  if(qa&&hidden)session.fromPartition('persist:plan').protocol.handle('https',req=>new URL(req.url).pathname.startsWith('/api/')?Response.json({actor:null}):new Response('<!doctype html><title>Offline fixture</title>',{headers:{'Content-Type':'text/html'}}));\n  win=new BrowserWindow("),
+    ("release=await checkUpdates();", "release=await checkUpdates(undefined,async()=>Response.json([" + json.dumps(release) + "]));"),
+    ("download(release,path.join(home,'downloads'))", "download(release,path.join(home,'downloads'),async()=>new Response((await import('node:stream')).Readable.toWeb(fs.createReadStream(" + json.dumps(str(component)) + "))))"),
+    ("spawn(file,['--update','--wait-pid'", "spawn(file,['--test-install','--update','--wait-pid'"),
+    ("await evaluate();", "await evaluate();" + probe),
+]:
+    assert source.count(before) == 1, before
+    source = source.replace(before, after)
+main_file.write_text(source, encoding="utf-8")
+gateway = subprocess.Popen([root / "CodexBridge.exe","--mcp","workspace"],env=env,creationflags=flags,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8")
+def request(method,seq):
+    gateway.stdin.write(json.dumps({"jsonrpc":"2.0","id":seq,"method":method})+"\n")
+    gateway.stdin.flush()
+    for line in gateway.stdout:
+        reply=json.loads(line)
+        if reply.get("id")==seq: return reply["result"]
+    raise RuntimeError("Stable MCP exited")
+assert request("initialize",1)["serverInfo"]["version"] == old
+child = hidden(old_dir, account)
+try:
+    wait_for(lambda: (root / "current").read_text().strip() == version or (profile / "last-error.json").exists())
+    if (profile / "last-error.json").exists():
+        raise RuntimeError(read(profile / "last-error.json"))
+    child.wait(15)
+    assert request("initialize",2)["serverInfo"]["version"] == version
+    assert any(t["name"]=="mdy_batch" for t in request("tools/list",3)["tools"])
+    assert (root / "previous").read_text().strip() == old
+    assert read(profile / "profile.json") == profile_before
+    assert read(root / "update-proof.json")["visible"] is False
+    print("Hidden update prompt and real installer switch verified:", old, "->", version, flush=True)
+finally:
+    if child.poll() is None:
+        (profile / "qa-close").touch()
+        try: child.wait(8)
+        except subprocess.TimeoutExpired: child.terminate()
+(profile / "qa-close").unlink(missing_ok=True)
+(profile / "qa-ui.json").unlink()
+child = hidden(current_dir, account)
+try:
+    wait_for(lambda: (profile / "qa-ui.json").exists())
+    assert not read(profile / "qa-ui.json")["visible"]
+    status = json.loads(run(current_dir / "runtime/node.exe", current_dir / "browser/cli.mjs", "status", account).stdout)
+    assert status.get("ok", True) and ("5.4.0" in str(status) or status.get("status")), status
+    print("Installed browser relaunch and status:", status, flush=True)
+finally:
+    (profile / "qa-close").touch()
+    child.wait(15)
+run(root / "MDYPlan.exe", "--rollback", "--qa-no-launch")
+assert (root / "current").read_text().strip() == old and (root / "previous").read_text().strip() == version
+assert read(profile / "profile.json") == profile_before
+assert request("initialize",4)["serverInfo"]["version"] == old
+gateway.stdin.close()
+gateway.wait(10)
+edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
+for source,name,width,height in [('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
+    run(edge,'--headless','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
+(evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
+    "窗口隐藏": True, "账号保留": True, "组件包SHA256": sha, "更新面板": read(root / "update-proof.json")}, ensure_ascii=False, indent=2), encoding="utf-8")
+print("Rollback and profile persistence verified.", flush=True)

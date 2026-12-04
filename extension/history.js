@@ -2,6 +2,7 @@ import {mergeRecovery,verifySaved} from './recovery.js';
 import {fail,clone,equivalent,operationId,clean} from './core.js';
 import {accountKey,digest} from './local-store.js';
 import {writes,ApiAdapter} from './api.js';
+import {isDuplicateNodeRequestRejection,isProjectStatusUpdate,matchesRecord,normalizeRecordPlanId,projectRecordFields,recordReads,taskRecordFields} from './records.js';
 export const isBusinessWrite=s=>writes.includes(s.op)||s.op==='script.execute';
 const supported=s=>!s.op.startsWith('records.')&&!s.op.startsWith('review.')&&!s.op.startsWith('group.')&&!s.op.startsWith('project.')&&!['task.assign','task.updateStatus','history.restore','script.execute'].includes(s.op);
 const model=s=>s?.record?.current||null;
@@ -26,8 +27,50 @@ export class HistoryManager {
  }
  async trackStep(result,prepared){if(prepared&&result.serverVerified&&result.targetId){prepared.latest??={};try{prepared.latest[result.targetId]={revision:result.afterVersion??(await this.read(result.targetId)).revision};}catch(error){error.outcome='unconfirmed';throw error;}}}
  async read(id){try{const record=await this.request('/api/plans/'+encodeURIComponent(id));return {kind:'active',revision:record.revision,record};}catch(e){if(!['TARGET_TRASHED','TARGET_NOT_FOUND'].includes(e.code))throw e;const entry=(await this.request('/api/trash')).find(x=>x.id===id);return entry?{kind:'trash',revision:entry.revision,record:entry}:{kind:'absent',revision:null,record:null};}}
+ async confirmLegacyRecordUnlink(actor,pending){
+  if(!pending?.unconfirmed||pending.actor!==actor||pending.operations?.length!==1||pending.steps?.length!==1||
+    pending.targetId||pending.errors?.length||Object.keys(pending.before??{}).length||Object.keys(pending.after??{}).length)
+   return null;
+  const [operation]=pending.operations, [step]=pending.steps;
+  if(operation.op!=='records.link'||step.id!==operation.id||step.status!=='failed'||
+    step.code!=='SERVER_NOT_CONFIRMED'||step.outcome!=='unconfirmed'||step.targetId)return null;
+  const started=Date.parse(pending.startedAt), ended=Date.parse(pending.endedAt);
+  if(!Number.isFinite(started)||!Number.isFinite(ended)||ended<started)return null;
+
+  try{
+   const requests=await this.request(recordReads['records.requests']);
+   const candidates=requests.filter(r=>{
+    const submitted=Date.parse(r.submitted_at);
+    return r.applicant===actor&&r.action==='link'&&submitted>=started&&submitted<=ended;
+   });
+   if(candidates.length!==1)return null;
+   const [receipt]=candidates;
+   if(!receipt.id||!receipt.target_id||!['project','task'].includes(receipt.kind)||
+     receipt.status!=='approved'||!receipt.reviewer||Date.parse(receipt.reviewed_at)<Date.parse(receipt.submitted_at)||
+     !Number.isFinite(Date.parse(receipt.reviewed_at))||normalizeRecordPlanId(receipt.payload?.planId)!==''||
+     typeof receipt.payload?.basePlanId!=='string'||!receipt.payload.basePlanId)return null;
+   const path=recordReads[receipt.kind==='project'?'records.projects':'records.tasks'];
+   const current=(await this.request(path)).find(r=>r.id===receipt.target_id);
+   if(!current||normalizeRecordPlanId(current.planId)!=='')return null;
+   return {receiptId:receipt.id,kind:receipt.kind,targetId:receipt.target_id,number:current.number,
+    basePlanId:receipt.payload.basePlanId,planId:'',submittedAt:receipt.submitted_at,reviewedAt:receipt.reviewed_at};
+  }catch{return null;}
+ }
  async prepare(actor,command){
-  const state=await this.state(actor);if(state.pending||state.partial)fail('HISTORY_SNAPSHOT_INCOMPLETE','前一批次有未确认的历史，请先查看历史中的待核对状态，不自动重放。');
+  let state=await this.state(actor);
+  // Reconcile only the old request and website receipt explicitly named by the recovery.
+  const recovery=command.execution?.reconcileRecordLink;
+  const verifiedRecord=!state.partial&&state.pending&&recovery?.requestId===state.pending.requestId
+   ?await this.confirmLegacyRecordUnlink(actor,state.pending):null;
+  if(verifiedRecord&&recovery.receiptId===verifiedRecord.receiptId){
+   const latest=await this.state(actor);
+   if(latest.partial||!equivalent(latest.pending,state.pending))fail('HISTORY_REVIEW_REQUIRED');
+   state=latest;
+   state.lastUnconfirmed={requestId:state.pending.requestId,readAt:new Date().toISOString(),targets:[],verifiedRecord};
+   state.pending=null;
+   await this.save(actor,state);
+  }
+  if(state.pending||state.partial)fail('HISTORY_SNAPSHOT_INCOMPLETE','前一批次有未确认的历史，请先查看历史中的待核对状态，不自动重放。');
   const before={},unsupported=[],external={};const api=new ApiAdapter(this.request);
   for(const s of command.steps.filter(isBusinessWrite)){
    if(!supported(s))unsupported.push({id:s.id,op:s.op,reason:s.op==='script.execute'?'任意脚本副作用不可完整捕获':'该域没有已核实的安全恢复契约'});
@@ -60,20 +103,100 @@ export class HistoryManager {
  async list(actor){const s=await this.state(actor);return {count:s.entries.length,limit:10,cursor:s.cursor,bytes:new TextEncoder().encode(JSON.stringify(s)).length,partial:s.partial||null,pending:s.pending?{requestId:s.pending.requestId,startedAt:s.pending.startedAt,unconfirmed:true}:null,canUndo:!s.pending&&!s.partial&&s.cursor>0&&s.entries[s.cursor-1]?.reversibleState==='reversible',canRedo:!s.pending&&!s.partial&&s.cursor<s.entries.length&&s.entries[s.cursor]?.reversibleState==='reversible',entries:s.entries.map((e,i)=>({historyId:e.historyId,index:i+1,requestId:e.requestId,time:e.endedAt,operations:e.operations,targets:Object.keys(e.before),reversibleState:e.reversibleState,applied:i<s.cursor,errors:e.errors,unsupported:e.unsupported})),scope:'本机扩展历史，不是网站服务器全部历史'};}
  async diff(actor,p){const state=await this.state(actor),entry=state.entries.find(e=>e.historyId===p.historyId);if(!entry)fail('HISTORY_EMPTY','历史记录不存在或已淘汰');const other=p.compareId?state.entries.find(e=>e.historyId===p.compareId):null;if(p.compareId&&!other)fail('HISTORY_EMPTY');const selected=entry[p.point||'after'],ids=new Set([...Object.keys(selected),...Object.keys(other?.after||{})]),changes=[];for(const id of ids){const target=selected[id];if(!target||other&&!other.after?.[id]){changes.push({targetId:id,unavailable:true,notice:'所选两批没有共同记录此计划，无法推断该时点状态；不表示计划不存在。',diff:[]});continue;}const current=other?.after?.[id]||await this.read(id);changes.push({targetId:id,currentKind:current.kind,selectedKind:target?.kind,diff:businessDiff(model(current),model(target)),review:{current:current.record?.review,selected:target?.record?.review},projectGroup:{current:current.record?.projectGroupId,selected:target?.record?.projectGroupId}});}return {changes,reversibleState:entry.reversibleState,externalChanges:entry.unsupported};}
 
- async diagnosePending(actor){
+ async confirmRecordUpdate(actor,pending,proof){
+  if(!proof?.receiptId || !pending?.unconfirmed || pending.actor!==actor ||
+     pending.operations?.length!==1 || pending.steps?.length!==1 || pending.targetId ||
+     pending.errors?.length || Object.keys(pending.before??{}).length || Object.keys(pending.after??{}).length) return null;
+  const command=proof.command;
+  if(command?.mode!=='execute' || command.requestId!==pending.requestId ||
+     command.steps?.length!==1 || await digest(command)!==pending.commandHash) return null;
+  const [original]=command.steps, [operation]=pending.operations, [step]=pending.steps, params=original.params;
+  const projectStatus=isProjectStatusUpdate(params,params?.before);
+  const taskCreate=params?.kind==='task'&&params.action==='create'&&!params.targetId&&!params.before;
+  if(original.op!=='records.submit' || operation.op!==original.op || original.id!==operation.id ||
+     step.id!==operation.id || step.status!=='failed' || step.code!=='SERVER_NOT_CONFIRMED' ||
+     step.outcome!=='unconfirmed' || step.targetId || params?.direct===true || !params?.payload ||
+     (!taskCreate && ((params.kind!=='task'&&!projectStatus)||params.action!=='update'||
+      !params.targetId||params.before?.id!==params.targetId))) return null;
+  const started=Date.parse(pending.startedAt), ended=Date.parse(pending.endedAt);
+  if(!Number.isFinite(started) || !Number.isFinite(ended) || ended<started) return null;
+  const fields=projectStatus?projectRecordFields:taskRecordFields;
+  const expected={...Object.fromEntries(Object.entries(params.before||{}).filter(([key])=>fields.includes(key))),...params.payload};
+  if(!projectStatus)expected.title=expected.type+'-'+expected.subject;
+  // The web server and the extension may record times on different clocks.
+  const maxClockDifference=5_000;
+  const requests=await this.request(recordReads['records.requests']);
+  const candidates=requests.filter(request=>{
+   const submitted=Date.parse(request.submitted_at);
+   return request.applicant===actor && request.kind===params.kind && request.action===params.action &&
+    (taskCreate?request.status==='approved':request.target_id===params.targetId&&['pending','approved'].includes(request.status)) &&
+    submitted>=started-maxClockDifference && submitted<=ended+maxClockDifference &&
+    matchesRecord(request.payload,expected,!projectStatus,params.before);
+  });
+  if(candidates.length!==1 || candidates[0].id!==proof.receiptId) return null;
+  const [verified]=candidates;
+  if(projectStatus){
+   const row=(await this.request(recordReads['records.projects'])).find(project=>project.id===params.targetId);
+   if(verified.status!=='approved'||!matchesRecord(row,expected))return null;
+  }
+  let targetId=verified.target_id,number=params.before?.number;
+  if(taskCreate){
+   const created=(await this.request(recordReads['records.tasks'])).filter(task=>{
+    const time=Date.parse(task.createdAt);
+    return task.id&&time>=started-maxClockDifference&&time<=ended+maxClockDifference&&matchesRecord(task,expected,true);
+   });
+   if(created.length!==1)return null;
+   targetId=created[0].id;
+   number=created[0].number;
+  }
+  return {receiptId:verified.id,kind:verified.kind,action:verified.action,targetId,
+   number,status:verified.status,submittedAt:verified.submitted_at};
+ }
+ async confirmRejectedNodeLink(actor,pending,requestRecord){
+  const command=this.options.localRejectedNodeLinkProof;
+  if(!command || !pending?.unconfirmed || pending.actor!==actor ||
+     command.mode!=='execute' || command.requestId!==pending.requestId ||
+     command.steps?.length!==1 || pending.operations?.length!==1 || pending.steps?.length!==1 ||
+     pending.targetId || pending.errors?.length || Object.keys(pending.before??{}).length ||
+     Object.keys(pending.after??{}).length || await digest(command)!==pending.commandHash) return null;
+  const [original]=command.steps, [operation]=pending.operations, [step]=pending.steps;
+  const [receipt]=requestRecord?.steps??[], p=original.params;
+  if(original.op!=='records.linkNode' || operation.op!==original.op ||
+    original.id!==operation.id || step.id!==original.id || receipt?.id!==original.id ||
+    requestRecord.requestId!==pending.requestId || step.status!=='failed' || receipt.status!=='failed' ||
+    step.code!=='VERSION_CONFLICT' || step.outcome!=='unconfirmed' || receipt.outcome!=='unconfirmed' ||
+    !isDuplicateNodeRequestRejection(receipt) || !p?.taskId || p.before?.id!==p.taskId ||
+    p.before?.projectPlanId!==p.planId) return null;
+  const current=(await this.request(recordReads['records.tasks'])).find(task=>task.id===p.taskId);
+  const pairs=links=>(links??[]).map(link=>[String(link.id??link.nodeId),!!link.isKey]).sort(([a],[b])=>a.localeCompare(b));
+  if(!current || current.projectPlanId!==p.planId ||
+     !equivalent(pairs(current.projectNodeLinks),pairs(p.before.projectNodeLinks))) return null;
+  const started=Date.parse(pending.startedAt), ended=Date.parse(pending.endedAt);
+  if(!Number.isFinite(started)||!Number.isFinite(ended)||ended<started) return null;
+  const attempted=p.nodeLinks??(p.nodeId?[{nodeId:p.nodeId,isKey:false}]:[]);
+  const applications=await this.request(recordReads['records.requests']);
+  if(applications.some(request=>{
+   const time=Date.parse(request.submitted_at);
+   return request.applicant===actor && request.target_id===p.taskId && request.action==='nodes' &&
+     time>=started-5000 && time<=ended+5000 && equivalent(pairs(request.payload?.nodeDetails),pairs(attempted));
+  })) return null;
+  return {kind:'task', action:'nodes', targetId:p.taskId, number:current.number, status:'rejected_before_write'};
+ }
+ async diagnosePending(actor,params={}){
   const state=await this.state(actor),pending=state.pending||state.partial;
   if(!pending)return {pending:false,notice:'没有待核对批次'};
   const ids=new Set([...Object.keys(pending.before||{}),...Object.keys(pending.after||{}),pending.targetId,...(pending.outcomes||[]).map(x=>x.targetId)].filter(Boolean)),latest={},changes=[];
   for(const id of ids){latest[id]=await this.read(id);changes.push({targetId:id,beforeToCurrent:businessDiff(model(pending.before?.[id]),model(latest[id])),capturedAfterToCurrent:pending.after?.[id]?businessDiff(model(pending.after[id]),model(latest[id])):null});}
   const record=await this.options.lookupRequest?.(pending.requestId)||null;
-  const report={pending:true,requestId:pending.requestId,latest,changes,requestRecord:record?.result||{status:record?'unconfirmed':'not_found'},canResolve:ids.size>0,notice:'只读核对：解除后保留网站现状，不补造快照、不恢复撤销能力、不重发原请求。'};
-  report.reviewToken=await digest({pending,latest});return report;
+  const verifiedRecord=!ids.size&&!state.partial&&(await this.confirmLegacyRecordUnlink(actor,pending)||await this.confirmRecordUpdate(actor,pending,params.recordUpdateProof??this.options.localRecordUpdateProof)||await this.confirmRejectedNodeLink(actor,pending,record?.result));
+  const report={pending:true,requestId:pending.requestId,latest,changes,requestRecord:record?.result||{status:record?'unconfirmed':'not_found'},canResolve:ids.size>0||!!verifiedRecord,...(verifiedRecord?{verifiedRecord}:{}),notice:'只读核对：解除后保留网站现状，不补造快照、不恢复撤销能力、不重发原请求。'};
+  report.reviewToken=await digest({pending,latest,...(verifiedRecord?{verifiedRecord}:{})});return report;
  }
  async resolvePending(actor,p={}){
-  const report=await this.diagnosePending(actor);if(!report.pending)return {status:'success',notice:report.notice};
+  const report=await this.diagnosePending(actor,p);if(!report.pending)return {status:'success',notice:report.notice};
   if(!report.canResolve||p.reviewToken!==report.reviewToken)fail('HISTORY_REVIEW_REQUIRED','请先读取待核对批次的差异；网站内容变化后需要重新核对。');
   const state=await this.state(actor),ids=Object.keys(report.latest);
-  state.lastUnconfirmed={requestId:report.requestId,readAt:new Date().toISOString(),targets:ids,notice:report.notice};
+  state.lastUnconfirmed={requestId:report.requestId,readAt:new Date().toISOString(),targets:ids,notice:report.notice,...(report.verifiedRecord?{verifiedRecord:report.verifiedRecord}:{})};
   for(const entry of state.entries)if(Object.keys(entry.before).some(id=>ids.includes(id)))entry.reversibleState='unsupported';
   state.pending=null;delete state.partial;Object.assign(state.expected,report.latest);await this.save(actor,state);
   return {status:'success',notice:'已保留网站现状并关闭待核对标记；受影响的旧记录不能再自动恢复。原请求记录保持。',latest:report.latest};

@@ -10,6 +10,8 @@ const edgeFields={fromNodeId:nonempty,toNodeId:nonempty,estimateDays:estimate,da
 const priority={enum:["","P1","P2","P3"]};
 const planFields={title:nonempty,priority,number:nonempty,owner:nonempty,startDate:string,deadlineDate:string,status:{const:'draft'},nodes:{type:'array',items:node},edges:{type:'array',items:object(edgeFields,['fromNodeId','toNodeId','estimateDays'])}};
 export const parameterSchemas={
+ 'plan.addOtherAssistant':object({assistant:nonempty},['assistant']),
+ 'plan.setBusinessAssistant':object({expectedBusiness:string,businessAssistant:nonempty},['expectedBusiness','businessAssistant']),
  'plan.create':object({...planFields,flowCheck},['title','number']),
  'plan.update':object({set:object({title:nonempty,priority,startDate:string,deadlineDate:string})},['set']),
  'plan.replace':object({...planFields,replace:{const:true}},['title','nodes','edges','replace']),
@@ -44,7 +46,7 @@ export const parameterSchemas={
  'system.backup.get':object({backupId:nonempty},['backupId'])
 };
 const recordKind={enum:['project','task']}, basis={type:'object'};
-const projectPayload=object({kind:{enum:['customer','internal']},referenceNumber:nonempty,shortName:nonempty,customerGroupName:string,internalGroupName:string,projectGroupName:string,owner:nonempty,category:string,status:{enum:['已启动','未启动','暂停','已完成']},startDate:string,targetDate:string,note:string},['kind','referenceNumber','shortName','owner']);
+const projectPayload=object({kind:{enum:['customer','internal']},referenceNumber:nonempty,shortName:nonempty,customerGroupName:string,internalGroupName:string,projectGroupName:string,owner:nonempty,category:string,status:{enum:['已启动','未启动','暂停','已完成','已取消']},startDate:string,targetDate:string,note:string},['kind','referenceNumber','shortName','owner']);
 const taskPayload=object({projectId:nonempty,type:nonempty,subject:nonempty,boardName:string,owner:nonempty,status:string,completedAt:string,targetDate:string,content:string,deliverable:string,note:string},['projectId','type','subject','owner']);
 const payload={oneOf:[projectPayload,taskPayload]};
 for(const op of ['records.meta','records.projects','records.tasks','records.requests'])parameterSchemas[op]=object({});
@@ -58,10 +60,11 @@ for(const op of ['graph.relations','graph.inspect','graph.simplify','plan.list',
 parameterSchemas['site.context']=object({projectGroups:{enum:['all','selected','omit']}});
 for(const op of ['history.undo','history.redo'])parameterSchemas[op]=object({reviewToken:nonempty});
 parameterSchemas['history.list']=object({});
-parameterSchemas['history.pending']=object({});
+const recordUpdateProof=object({receiptId:nonempty,command:{type:'object'}},['receiptId','command']);
+parameterSchemas['history.pending']=object({recordUpdateProof});
 parameterSchemas['history.preview']=object({direction:{enum:['undo','redo','point']},historyId:nonempty,point:{enum:['before','after']}},['direction']);
 for(const op of ['history.diff','history.restorePoint'])parameterSchemas[op]=object({historyId:nonempty,point:{enum:['before','after']},...(op==='history.diff'?{compareId:nonempty}:{reviewToken:nonempty})},['historyId']);
-parameterSchemas['history.resolvePending']=object({acknowledge:{const:true},reviewToken:nonempty},['acknowledge','reviewToken']);
+parameterSchemas['history.resolvePending']=object({acknowledge:{const:true},reviewToken:nonempty,recordUpdateProof},['acknowledge','reviewToken']);
 parameterSchemas['site.html.begin']=object({kind:{enum:['raw','offline']}},['kind']);
 parameterSchemas['site.html.chunk']=object({exportId:nonempty,offset:{type:'integer',minimum:0}},['exportId','offset']);
 parameterSchemas['site.html.release']=object({exportId:nonempty},['exportId']);

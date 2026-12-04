@@ -15,10 +15,11 @@ import {buildIntake} from './ai-brief.js';
 import {collectCompatibility,probeNativeCompatibility} from './compatibility.js';
 import {createUpdateChecker} from './updates.js';
 import {LocalStore,accountKey} from './local-store.js';
+import {createTerminalStorage} from './terminal-storage.js';
 import {HistoryManager,isBusinessWrite} from './history.js';
 import {rememberedLogin,triggerLogin} from './remember-login.js';
 import {capturePage,pageChunk,releasePageExport} from './html-export.js';
-const privateStore=new LocalStore();
+const privateStore=globalThis.mdyDesktopPrivateStore ?? new LocalStore();
 const exportHandles=new Map();
 const autoLogin=rememberedLogin(privateStore,{
  inspectSession: inspectLogin,
@@ -47,7 +48,7 @@ async function exportCommand(tab,op,p){
 }
 const checkUpdates=createUpdateChecker({load:async()=>(await chrome.storage.local.get('releaseCheck')).releaseCheck,save:report=>chrome.storage.local.set({releaseCheck:report})});
 async function compatibilityFor(tab){return collectCompatibility({inspect:()=>bridge(tab.id,{kind:'inspect'}),session:()=>request(tab,'/api/session'),plans:()=>request(tab,'/api/plans'),probe:async()=>(await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',func:probeNativeCompatibility}))[0]?.result,userScripts:async()=>{if(!chrome.userScripts?.getScripts)return false;await chrome.userScripts.getScripts();return true;}});}
-const store={get:async k=>(await chrome.storage.local.get(k))[k],set:async(k,v)=>chrome.storage.local.set({[k]:v})};
+const {journal:store,bridge:bridgeStorage}=createTerminalStorage(chrome.storage?.local,privateStore);
 async function currentPlanTarget(tabId){
  if (tabId !== undefined) return {tab:await tabFor({tabId}), selection:"explicit"};
  const all=await chrome.tabs.query({url:'https://plan.fpgabbs.cn/*'});
@@ -105,7 +106,7 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  validateStep(s);
  if(s.op==='convert.legacyToNative')return {data:legacyToNative(s.params),serverVerified:false};
  if(s.op==='convert.nativeToLegacy')return {data:nativeToLegacy(s.params),serverVerified:false};
- if(s.op==='system.version')return {data:{version:VERSION},serverVerified:false};
+ if(s.op==='system.version')return {data:{version:VERSION,projectStartReceiptVerification:true,taskCreateReceiptVerification:true},serverVerified:false};
  if(s.op==='site.tabs')return {data:(await chrome.tabs.query({url:'https://plan.fpgabbs.cn/*'})).map(t=>({id:t.id,title:t.title,active:t.active})),serverVerified:false};
  if(s.op==='system.capabilities'||s.op==='site.capabilities')return {data:{api:Object.keys(reads).concat(writes,['site.context','site.tabs','site.compatibility']),local:Object.keys(parameterSchemas).filter(op=>op.startsWith('site.html.')||['history.list','history.diff','history.undo','history.redo','history.restorePoint','history.resolvePending','history.preview','history.pending'].includes(op)),unavailable:['plan.delete permanent','user.create','user.update','user.disable','role.*','schedule.recalculate','server history'],testStatus:'contract observed; test status varies by operation; see docs/LIVE_TEST_RESULTS.md'},serverVerified:false};
  if(s.op==='system.logs'||s.op==='system.status'){const job=await store.get('job:'+(batch?.scope?batch.scope+':':'')+s.params?.requestId);return {data:job?.result||{status:job?'unconfirmed':'not_found',message:job?'此请求已有执行记录但未确认完成；只读核对，不自动重发。':'没有找到执行记录；不代表网站未修改。'},serverVerified:false};}
@@ -115,7 +116,7 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  if(s.op.startsWith('site.html.'))fail('EXPORT_USER_ACTION_REQUIRED','网页原文只通过主界面的复制/导出按钮读取，不进入执行日志。');
  if(['history.list','history.diff','history.undo','history.redo','history.restorePoint','history.resolvePending','history.preview','history.pending'].includes(s.op)){
  const session=await sessionFor(tab),history=new HistoryManager(privateStore,async(...args)=>{if(args[1]==='POST'){await batch?.guard?.verify?.();if((await sessionFor(tab)).actor!==session.actor)fail('HISTORY_CONTEXT_MISMATCH');}return request(tab,...args);},{lookupRequest:async requestId=>store.get('job:'+await accountKey(session.actor)+':'+requestId)});let data;
- if(s.op==='history.preview')data=await history.preview(session.actor,s.params,s.params.direction);else if(s.op==='history.pending')data=await history.diagnosePending(session.actor);else if(s.op==='history.list')data=await history.list(session.actor);else if(s.op==='history.diff')data=await history.diff(session.actor,s.params);else if(e.mode==='preview'||e.mode==='validate')return {data:{valid:true,notice:'预览不修改网站或历史游标'},serverVerified:false};else if(s.op==='history.resolvePending')data=await history.resolvePending(session.actor,s.params);else data=await history.restore(session.actor,session.role,s.params||{},e.requestId,s.op==='history.undo'?'undo':s.op==='history.redo'?'redo':'point');
+ if(s.op==='history.preview')data=await history.preview(session.actor,s.params,s.params.direction);else if(s.op==='history.pending')data=await history.diagnosePending(session.actor,s.params);else if(s.op==='history.list')data=await history.list(session.actor);else if(s.op==='history.diff')data=await history.diff(session.actor,s.params);else if(e.mode==='preview'||e.mode==='validate')return {data:{valid:true,notice:'预览不修改网站或历史游标'},serverVerified:false};else if(s.op==='history.resolvePending')data=await history.resolvePending(session.actor,s.params);else data=await history.restore(session.actor,session.role,s.params||{},e.requestId,s.op==='history.undo'?'undo':s.op==='history.redo'?'redo':'point');
  if(data.status&&data.status!=='success')throw Object.assign(Error('部分恢复未完成；已成功的目标保留，请查看各项结果。'),{code:data.status==='failed'?(data.outcomes?.find(x=>x.status==='failed')?.code||'RESTORE_FAILED'):data.status.toUpperCase(),outcome:data.outcomes?.some(x=>x.outcome==='unconfirmed')?'unconfirmed':data.outcomes?.some(x=>x.status==='success')?'partially_executed':'not_executed',diagnostic:data});
  return {data,serverVerified:!!data.outcomes?.length&&data.status==='success'};
  }
@@ -139,7 +140,7 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  const p=s.params||{};if(typeof p.source!=='string'||!['MAIN','USER_SCRIPT'].includes(p.world))fail('INVALID_SCHEMA','需要 source 字符串及 world');
  let timer;try{const out=await Promise.race([chrome.userScripts.execute({target:{tabId:tab.id},world:p.world,js:[{code:p.source}]}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('脚本超时；无法取消已运行脚本，请检查网页状态'),{code:'SCRIPT_TIMEOUT'})),20000);})]);if(out.some(x=>x.error))fail('SCRIPT_RUNTIME_ERROR','脚本执行错误；详情仅留在网页开发者工具');return {data:clean(out),serverVerified:false,rollback:'not_guaranteed'};}catch(err){fail(err.code||'SCRIPT_RUNTIME_ERROR',err.code?err.message:'浏览器拒绝或脚本异常，请检查用户脚本权限和网页控制台');}finally{clearTimeout(timer);}
  }
- const api=new ApiAdapter(async(path,method,body)=>{let tries=method==='POST'?1:(e.execution?.retry?.maxAttempts||1);for(let i=0;i<tries;i++){try{return await request(tab,path,method,body);}catch(err){if(err.code!=='NETWORK_ERROR'||i===tries-1)throw err;await new Promise(r=>setTimeout(r,Math.min(10000,(e.execution?.retry?.backoffMs||500)*2**i)));}}},{saveSnapshot:(id,value)=>store.set('snapshot:'+id,value),loadSnapshot:id=>store.get('snapshot:'+id),expectedActor:batch?.actor,beforeSubmit:batch?.guard?.verify,onPhase:phase=>{try{chrome.runtime.sendMessage({kind:'executionPhase',requestId:e.requestId,phase}).catch(()=>{});}catch{}}});const guarded=batch?.prepared?await batch.history.protectStep(s,batch.prepared):s;const result=await api.run(guarded,e);if(batch?.prepared)await batch.history.trackStep(result,batch.prepared);return result;
+ const api=new ApiAdapter(async(path,method,body)=>{let tries=method==='POST'?1:(e.execution?.retry?.maxAttempts||1);for(let i=0;i<tries;i++){try{return await request(tab,path,method,body);}catch(err){if(err.code!=='NETWORK_ERROR'||i===tries-1)throw err;await new Promise(r=>setTimeout(r,Math.min(10000,(e.execution?.retry?.backoffMs||500)*2**i)));}}},{businessCandidates:()=>bridge(tab.id,{kind:'businessCandidates'}),saveSnapshot:(id,value)=>store.set('snapshot:'+id,value),loadSnapshot:id=>store.get('snapshot:'+id),expectedActor:batch?.actor,beforeSubmit:batch?.guard?.verify,onPhase:phase=>{try{chrome.runtime.sendMessage({kind:'executionPhase',requestId:e.requestId,phase}).catch(()=>{});}catch{}}});const guarded=batch?.prepared?await batch.history.protectStep(s,batch.prepared):s;const result=await api.run(guarded,e);if(batch?.prepared)await batch.history.trackStep(result,batch.prepared);return result;
 },{
  context:async(e,guard)=>{if(!e.steps.some(s=>isBusinessWrite(s)||s.op.startsWith('history.')||['system.logs','system.status'].includes(s.op)))return null;const tab=await tabFor(e),session=await sessionFor(tab);if(guard&&session.actor!==guard.account)fail('TARGET_CHANGED','登录账号已变化，请重新预览。');return {...session,tab,guard,scope:await accountKey(session.actor)};},
  before:async(e,ctx)=>{
@@ -197,7 +198,7 @@ async function mcpIdentity(config,command){
  return result;
 }
 const mcpBridge = startMcpBridge({
- storage: chrome.storage.local,
+ storage: bridgeStorage,
  resolveTarget: mcpPlanTarget,
  schedule:setTimeout,
  hasPermission: () => chrome.permissions.contains({origins:['http://127.0.0.1/*']}),

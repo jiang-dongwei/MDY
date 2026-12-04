@@ -10,6 +10,8 @@ import {mergeTasks,splitTask} from './task-transform.js';
 import {editNodes,planDiff,requestedChanges} from './local-edits.js';
 export const reads={'plan.list':'/api/plans','project.list':'/api/project-groups','group.list':'/api/visibility-groups','task.list':'/api/work-tasks','site.session':'/api/session','user.list':'/api/assignees'};
 export const writes=['plan.create','plan.update','plan.replace','plan.copy','plan.archive','plan.delete','plan.restore','node.create','node.update','node.remove','node.reorder','edge.create','edge.update','edge.remove','schedule.updateInputs','progress.update','progress.complete','review.submit','review.approve','review.reject','history.restore','project.create','project.assignPlan','group.create','group.update','group.remove','group.assign'];
+writes.push('plan.setBusinessAssistant');
+writes.push('plan.addOtherAssistant');
 writes.push('plan.restoreSnapshot','node.batchUpdate','node.renumber');
 writes.push('graph.simplify','plan.batch');
 writes.push('task.merge','task.split');
@@ -153,6 +155,60 @@ export class ApiAdapter{
  if(t.version!==undefined&&t.version!==before.revision)fail('VERSION_CONFLICT');
  if(op==='review.submit'&&['submitted','approved'].includes(before.review?.status))fail('REVIEW_STATUS_CHANGED','计划已待审核或审核通过，不重复送审。');
  if(['review.approve','review.reject'].includes(op)&&before.review?.status!=='submitted')fail('REVIEW_STATUS_CHANGED','仅待审核计划可通过或退回。');
+ if(op==='plan.setBusinessAssistant'){
+  assert(t.id===id&&Number.isInteger(t.version),'需要稳定计划 ID 和当前版本');
+  const route=path+'/collaborators';
+  const settings=await this.request(route);
+  if(!settings.canManage||!canManage)fail('PERMISSION_DENIED');
+  const names=settings.accounts;
+  const oldBusiness=settings.roles?.business||'';
+  const oldName=oldBusiness?names.find(a=>a.username===oldBusiness)?.name:'';
+  if(oldName!==p.expectedBusiness)fail('VERSION_CONFLICT','原业务助理已变化');
+  const selected=names.filter(a=>a.name===p.businessAssistant);
+  const allowed=await this.options.businessCandidates?.();
+  assert(selected.length===1&&Array.isArray(allowed)&&allowed.includes(p.businessAssistant),'请在对应计划打开设置助理，核对网站业务助理选项');
+  const members=settings.members.map(name=>{
+   const matches=names.filter(a=>a.name===name);
+   assert(matches.length===1,'无法核对原协作者');
+   return matches[0].username;
+  });
+  const body={usernames:members,technicalAssistant:settings.roles?.technical||'',businessAssistant:selected[0].username};
+  const data={before:oldName,after:p.businessAssistant,planTitle:current.title};
+  if(e.mode==='preview')return {targetId:id,data,serverVerified:false};
+  if(oldBusiness===body.businessAssistant)return {targetId:id,data,serverVerified:true,noChange:true};
+  await this.options.beforeSubmit?.();
+  trace.submitted=true;
+  await this.request(route,'POST',body);
+  const saved=await this.request(route);
+  if(saved.roles?.business!==body.businessAssistant||(saved.roles?.technical||'')!==body.technicalAssistant)fail('SERVER_NOT_CONFIRMED');
+  return {targetId:id,data,serverVerified:true};
+ }
+ if(op==='plan.addOtherAssistant'){
+  assert(t.id===id&&Number.isInteger(t.version),'需要稳定计划 ID 和当前版本');
+  const route=path+'/collaborators';
+  const settings=await this.request(route);
+  if(!settings.canManage||!canManage)fail('PERMISSION_DENIED');
+  const accountFor=name=>{
+   const matches=settings.accounts.filter(account=>account.name===name);
+   assert(matches.length===1,'无法唯一匹配协作者');
+   return matches[0].username;
+  };
+  assert(p.assistant!==current.planOwner,'负责人不能作为其他助理');
+  const usernames=[...new Set([...settings.members,p.assistant].map(accountFor))];
+  const technicalAssistant=settings.roles?.technical||'';
+  const businessAssistant=settings.roles?.business||'';
+  const data={planTitle:current.title,membersBefore:settings.members,add:p.assistant,technicalAssistant,businessAssistant};
+  if(e.mode==='preview')return {targetId:id,data,serverVerified:false};
+  if(settings.members.includes(p.assistant))return {targetId:id,data,serverVerified:true,noChange:true};
+  await this.options.beforeSubmit?.();
+  trace.submitted=true;
+  await this.request(route,'POST',{usernames,technicalAssistant,businessAssistant});
+  const saved=await this.request(route);
+  const expected=new Set([...settings.members,p.assistant]);
+  if(saved.members.length!==expected.size||![...expected].every(name=>saved.members.includes(name))||
+     (saved.roles?.business||'')!==businessAssistant||(saved.roles?.technical||'')!==technicalAssistant)fail('SERVER_NOT_CONFIRMED');
+  return {targetId:id,data,serverVerified:true};
+ }
  if(op==='plan.batch'){
  assert(Number.isInteger(t.version),'批量修改必须提供读取依据版本');
  let virtual=clone(before);
@@ -193,6 +249,12 @@ export class ApiAdapter{
  if (mergePreview) changes.redundantEdges = transitiveEdges(current.edges);
  if(!this.options[batchEdgePreview])validatePlan(current);
  if(!p.flowCheck&&['plan.create','plan.batch'].includes(op))flowCheck={format:'pass',drawing:'unverified',dependencies:'unverified',duration:'unverified',business:'not_independently_verified',canSubmit:true,notice:'未附确认图纸清单：原图一致性、工作开始约束与工期映射未核实；网站保存状态单独报告。'};if(p.flowCheck)flowCheck=e.mode==='preview'?inspectFlow(p.flowCheck,current):enforceFlow(p.flowCheck,current);assert(validDate(current.start)&&validDate(current.deadline)&&current.edges.every(x=>validDate(x.completedAt||'')),'日期无效');
+ if(e.mode==='preview' && before?.current && (op.startsWith('edge.')||op.startsWith('node.')||['plan.batch','schedule.updateInputs'].includes(op))){
+  const projectedDays=expectedDuration(current);
+  let previousDays=null;
+  try{previousDays=expectedDuration(before.current);}catch(error){if(error.code!=='INVALID_SCHEMA')throw error;}
+  changes={...(changes||planDiff(before.current,current)),durationComparison:{beforeDays:previousDays,afterDays:projectedDays,deltaDays:previousDays===null?null:projectedDays-previousDays,scope:'基于连线估时的计划工期。实际日期及资源日历以项目回读为准。'}};
+ }
  if(e.mode==='preview')return {data:{...(op==='plan.create'?{plannedTargetId:id}:{}),before:before?.current||null,after:['plan.delete','plan.archive'].includes(op)?null:current,revision:before?.revision,operation:op,rollback:'not_guaranteed',...(flowCheck?{flowCheck}:{}),changes:changes||planDiff(before?.current,current),
   validation:{localStructure:'passed',website:{actor:session.actor,permission:'checked_by_read_only_preconditions_not_server_save',write:'not_attempted',reviewStatus:before?.review?.status??null,
    notice:op==='plan.create'?'只检查当前可见计划编号；最终是否允许创建由服务器决定。仅保存新图，不提交审核。':

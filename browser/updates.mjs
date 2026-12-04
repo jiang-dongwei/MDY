@@ -1,0 +1,65 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {createWriteStream,createReadStream} from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {Readable,Transform} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import {settings} from './common.mjs';
+const repo=settings.repository;
+export function newer(a,b) {
+  const parse=s=>{if(!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(s))throw Error('版本号无效');return s.split('.').map(Number);};
+  const x=parse(a),y=parse(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];
+}
+export function choose(releases,current) {
+  let best=null;
+  for(const release of releases) {
+    if(release.draft||release.prerelease||!release.tag_name?.startsWith(settings.tagPrefix))continue;
+    const version=release.tag_name.slice(settings.tagPrefix.length);
+    if(!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)||newer(version,current)<=0||(best&&newer(version,best.version)<=0))continue;
+    const names=['MDY-Components-'+version+'-electron-'+settings.electronVersion+'-node-'+settings.nodeSha256.slice(0,12)+'-win-x64.exe',settings.assetPrefix+version+'-win-x64.exe'];
+    for(const name of names){
+      const asset=release.assets?.find(a=>a.name===name);
+      const url='https://github.com/'+repo+'/releases/download/'+release.tag_name+'/'+name;
+      if(asset?.browser_download_url!==url||!/^sha256:[a-f0-9]{64}$/.test(asset?.digest||'')||!Number.isSafeInteger(asset.size)||asset.size<=0)continue;
+      best={version,name,url,digest:asset.digest.slice(7),size:asset.size,notes:(release.body||'').slice(0,3000)};break;
+    }
+  }
+  return best;
+}
+export async function checkUpdates(current=settings.version,fetcher=fetch) {
+  let best=null;
+  for(let page=1;;page++){
+    const res=await fetcher('https://api.github.com/repos/'+repo+'/releases?per_page=100&page='+page,{headers:{Accept:'application/vnd.github+json','User-Agent':'MDY-Plan-Browser'},signal:AbortSignal.timeout(15000),redirect:'error'});
+    if(!res.ok)throw Error('更新检查失败（GitHub '+res.status+'）');
+    const rows=await res.json();
+    if(!Array.isArray(rows))throw Error('更新源响应无效');
+    const found=choose(rows,best?.version||current); if(found)best=found;
+    if(rows.length<100)return best;
+  }
+}
+export async function download(release,folder,fetcher=fetch) {
+  await fs.mkdir(folder,{recursive:true});
+  const file=path.join(folder,randomUUID()+'.exe');
+  const response=await fetcher(release.url,{signal:AbortSignal.timeout(900000)});
+  if(!response.ok||!response.body)throw Error('更新包下载失败');
+  const hash=createHash('sha256'); let bytes=0;
+  try{
+    await pipeline(Readable.fromWeb(response.body),new Transform({transform(chunk,enc,cb){
+      bytes+=chunk.length;if(bytes>release.size)return cb(Error('更新包长度不符'));
+      hash.update(chunk);cb(null,chunk);
+    }}),createWriteStream(file,{flags:'wx'}));
+    if(bytes!==release.size||hash.digest('hex')!==release.digest)throw Error('更新包校验失败');
+    return file;
+  }catch(e){await fs.rm(file,{force:true});throw e;}
+}
+
+export async function preparedFile(release,folder){
+  const index=path.join(folder,'prepared-'+release.digest+'.json');
+  try{
+    const item=JSON.parse(await fs.readFile(index,'utf8'));
+    if(path.dirname(item.file)!==folder||!item.file.endsWith('.exe'))return null;
+    if((await fs.stat(item.file)).size!==release.size)return null;
+    const hash=createHash('sha256');for await(const block of createReadStream(item.file))hash.update(block);
+    return hash.digest('hex')===release.digest?item.file:null;
+  }catch{return null;}
+}

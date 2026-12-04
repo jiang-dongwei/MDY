@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {tmpdir} from 'node:os';
+import {mkdtemp,readFile,readdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {choose,checkUpdates,newer,download} from './updates.mjs';
+import {batch,direct} from './bridge.mjs';
+import {createRelay} from '../mcp/relay.mjs';
+const release=(version,data='release')=>{
+  const tag='browser-v'+version,name='MDY-Plan-Browser-'+version+'-win-x64.exe';
+  return {tag_name:tag,assets:[{name,browser_download_url:'https://github.com/mkiekuum/mdy-terminal/releases/download/'+tag+'/'+name,digest:'sha256:'+createHash('sha256').update(data).digest('hex'),size:Buffer.byteLength(data)}],body:'更新说明'};
+};
+test('浏览器使用同一仓库的独立正式发布，跨页、数字版本、回退和限流',async()=>{
+  const items=[release('1.0.1'),{...release('10.0.0'),draft:true},{...release('11.0.0'),prerelease:true},{tag_name:'v5.4.0'},{...release('12.0.0'),assets:[]}];
+  assert.equal(choose(items,'1.0.0').version,'1.0.1');assert.ok(newer('1.10.0','1.9.9')>0);
+  assert.equal(choose(items,'2.0.0'),null);
+  const responses=[Array(100).fill({tag_name:'v5.4.0'}),[release('2.0.0')]];
+  assert.equal((await checkUpdates('1.0.0',async()=>Response.json(responses.shift()))).version,'2.0.0');
+  await assert.rejects(checkUpdates('1.0.0',async()=>new Response('',{status:403})),/403/);
+});
+test('安装包的大小、发布位置和 SHA-256 同时匹配',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mdy-update-'));
+  const item=choose([release('1.0.1')],'1.0.0');
+  await assert.rejects(download(item,dir,async()=>new Response('invalid')),/校验/);
+  await assert.rejects(download(item,dir,async()=>new Response('oversize')),/长度/);
+  assert.deepEqual(await readdir(dir),[]);
+  assert.equal(await readFile(await download(item,dir,async()=>new Response('release')),'utf8'),'release');
+  const hostile=release('2.0.0');hostile.assets[0].browser_download_url='https://example.com/app.exe';
+  assert.equal(choose([hostile],'1.0.0'),null);
+});
+const pv=(id,review=false)=>({previewJobId:id,command:{steps:[{op:'records.linkNode',params:{before:{nodeSelectionNeedsReview:review}}}]},result:{status:'success',steps:[{data:{expectedStatus:review?'待审核':'已保存'}}]}});
+test('仅明确直接保存的操作可进入默认批处理',()=>{
+  assert.equal(direct(pv('x')),true);assert.equal(direct(pv('x',true)),false);assert.equal(direct({}),false);
+  const noFlag=pv('x');delete noFlag.command.steps[0].params.before.nodeSelectionNeedsReview;assert.equal(direct(noFlag),false);
+  const review=pv('x');review.command.steps[0].op='review.approve';assert.equal(direct(review),false);
+});
+test('批量预览逐条收回执，跳过送审；中断后保留未处理编号',async()=>{
+  const clientToken='1'.repeat(64),bridgeToken='2'.repeat(64);
+  const {server,jobs}=createRelay({clientToken,bridgeToken});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const cfg={url:'http://127.0.0.1:'+server.address().port,clientToken};
+  const headers={Authorization:'Bearer '+bridgeToken,'X-Xutu-Bridge-Id':'fixture-peer','X-Xutu-Bridge-Protocol':'2','X-Xutu-Extension-Version':'5.4.0'};
+  const next=async()=>await (await fetch(cfg.url+'/bridge/next',{headers})).json();
+  await next();
+  for(const [id,review] of [['a',false],['b',true],['c',false]])jobs.set(id,{id,status:'completed',kind:'preview',result:pv(id,review),createdAt:Date.now()});
+  let activity=false;const timer=setInterval(async()=>{if(activity)return;activity=true;try{const j=await next();if(j)await fetch(cfg.url+'/bridge/result',{method:'POST',headers,body:JSON.stringify({id:j.id,result:{status:'success',steps:[{status:'success',serverVerified:true}]}})});}finally{activity=false;}},30);
+  try{
+    const res=await batch(cfg,{previewJobIds:['a','b','missing','c'],approval:'确认这次预览'});
+    assert.deepEqual(res.results.map(x=>x.status),['success','skipped','interrupted']);
+    assert.deepEqual(res.unprocessed,['c']);
+  }finally{clearInterval(timer);await new Promise(resolve=>server.close(resolve));}
+});
+
+test('写入回执区分申请、已生效以及结果未知',async()=>{
+  const {writeStatus}=await import('./bridge.mjs');
+  const result=(step)=>({status:'success',steps:[step]});
+  assert.equal(writeStatus({status:'success'}),'unconfirmed');
+  assert.equal(writeStatus(result({status:'success',serverVerified:false})),'unconfirmed');
+  assert.equal(writeStatus(result({status:'success',serverVerified:true,data:{status:'pending'}})),'pending');
+  assert.equal(writeStatus(result({status:'success',serverVerified:true,data:{status:'linked'}})),'success');
+});

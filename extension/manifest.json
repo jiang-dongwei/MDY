@@ -3,7 +3,7 @@
   "name": "MDY Terminal",
   "version": "5.4.0",
   "minimum_chrome_version": "135",
-  "description": "AI 在聊天中核实需求，粘贴 JSON 执行；支持十步历史和离线网页。",
+  "description": "审核回执修复 已安装. AI 在聊天中核实需求，粘贴 JSON 执行；支持十步历史和离线网页。",
   "permissions": [
     "storage",
     "scripting",

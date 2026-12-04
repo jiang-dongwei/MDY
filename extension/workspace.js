@@ -9,6 +9,7 @@ const contract = (properties,required=[]) => ({type:'object',properties,required
 
 const routes = {
   'records.trash':['/api/trash',{}],
+  'records.projectTodos':['/api/records/project-todos',{}],
   'records.projectPage':['/api/records/projects',listing],
   'records.taskPage':['/api/records/tasks',{...listing,projectId:id}],
   'records.planPage':['/api/plans',listing],
@@ -24,6 +25,13 @@ export const workspaceReads = Object.fromEntries(Object.entries(routes).map(([op
 export const workspaceSchemas = Object.fromEntries(Object.entries(routes).map(([op,[,fields,required]])=>[op,contract(fields,required)]));
 workspaceSchemas['records.claimNumber']=contract({kind,title:id},['kind','title']);
 workspaceSchemas['records.linkNode']=contract({taskId:id,planId:id,nodeId:text,nodeLinks:{type:'array',items:contract({nodeId:id,isKey:{type:'boolean'}},['nodeId','isKey'])},before:{type:'object'}},['taskId','planId','before']);
+
+workspaceSchemas['records.submitProjectStage']=contract({
+  projectId:id,stage:{enum:['tasks','keys','plan']},version:{type:'integer',minimum:0},before:{type:'object'}
+},['projectId','stage','version','before']);
+workspaceSchemas['records.excludeProjectCheck']=contract({
+  projectId:id,issue:id,reason:{type:'string',minLength:1,maxLength:1000},before:{type:'object'}
+},['projectId','issue','reason','before']);
 
 export function workspacePath(op,params) {
   const [url] = routes[op];
