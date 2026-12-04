@@ -1,8 +1,14 @@
 function locationFocus(){$('address').focus();$('address').select();}
 function draw(s){
   state=s;
+  const root=document.documentElement;
+  root.style.setProperty('--caption-height',s.captionHeight+'px');
+  root.style.setProperty('--toolbar-height',s.toolbarHeight+'px');
+  for(const button of document.querySelectorAll('#rail [data-op]:not([data-op=github])')){
+    button.setAttribute('aria-expanded',String(s.openPanel===button.dataset.op));
+  }
   if(s.theme){
-    const root=document.documentElement;root.style.setProperty('--accent',s.theme.accent);root.style.setProperty('--tint',s.theme.tint);
+    root.style.setProperty('--accent',s.theme.accent);root.style.setProperty('--tint',s.theme.tint);
     for(const chip of document.querySelectorAll('[data-theme]'))chip.setAttribute('aria-pressed',String(chip.dataset.theme===s.theme.id));
   }
   const tab=s.tabs.find(t=>t.id===s.active);

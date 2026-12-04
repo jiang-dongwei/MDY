@@ -168,6 +168,22 @@ probe = r"""
     save(reminderFile,{version:release.version,next:Date.now()-1});maybeNotify(true);
     if(!prompting||win.isVisible())throw Error('Repeat update reminder failed');
     await new Promise(ok=>setTimeout(ok,100));
+    const shellStyles="(()=>{const css=s=>getComputedStyle(document.querySelector(s));return [css('#caption').backgroundColor,css('#address').color,css('#address').borderTopColor,css('#rail').backgroundColor]})()";
+    const popupStyles="(()=>{const css=s=>getComputedStyle(document.querySelector(s));return [css('#dismiss').backgroundColor,css('#drawer').backgroundColor,css('#drawer header').borderBottomColor,css('#message').color]})()";
+    const snapshots=[];
+    for(const theme of themes){
+      await actions('theme',theme.id);
+      // A following renderer request runs after the state broadcast in each view.
+      const shell=await win.webContents.executeJavaScript(shellStyles);
+      const popup=await panel.webContents.executeJavaScript(popupStyles);
+      const rgb='rgb('+theme.tint.slice(1).match(/../g).map(v=>parseInt(v,16)).join(', ')+')';
+      if(shell[0]!==rgb||shell[3]!==rgb||popup[0]!==rgb)throw Error('Inconsistent caption, rail or popup: '+theme.id);
+      snapshots.push([...shell,...popup]);
+    }
+    if(!snapshots[0].every((_,index)=>new Set(snapshots.map(colors=>colors[index])).size===themes.length))throw Error('Control did not change across themes');
+    const geometry=await win.webContents.executeJavaScript('({caption:document.querySelector("#caption").offsetHeight, toolbar:document.querySelector("#chrome").getBoundingClientRect().bottom,rail:document.querySelector("#rail").getBoundingClientRect().top})');
+    if(geometry.caption!==captionHeight||geometry.toolbar!==geometry.rail||geometry.rail!==views.get(active).getBounds().y)throw Error('Window chrome overlaps site');
+    await actions('theme','coral');
     const markup=await panel.webContents.executeJavaScript('document.documentElement.outerHTML');
 
     const css=fs.readFileSync(path.join(dir,'rail.css'),'utf8');
@@ -176,8 +192,7 @@ probe = r"""
     const shellMarkup=await win.webContents.executeJavaScript('document.documentElement.outerHTML');
     const shellHtml=shellMarkup.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>';
     fs.writeFileSync(path.join(home,'shell.html'),shellHtml);
-    await actions('theme','violet');
-    if(model().theme.id!=='violet')throw Error('Palette not saved');
+    if(model().theme.id!=='coral')throw Error('Palette not saved');
     if(await views.get(active).webContents.executeJavaScript('!!document.querySelector("[data-theme]") || !!document.documentElement.style.getPropertyValue("--accent")'))throw Error('Shell theme leaked into website');
     for(const key of ['settings','accounts','connect','preferences']){
       await panel.webContents.executeJavaScript('show('+JSON.stringify(key)+')');

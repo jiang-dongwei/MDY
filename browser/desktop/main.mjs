@@ -51,33 +51,46 @@ app.setAppUserModelId('MDY.PlanBrowser');app.setName('MDY 计划站');Menu.setAp
 let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
+const captionHeight=30;
+const toolbarHeight=82;
+const contentTop=captionHeight+toolbarHeight;
+let frameTheme;
+function captionOverlay(theme){
+  return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
+}
 const views=new Map(), timers=[], recentTabs=new Set();
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
-function model(){return {theme:selectedTheme(),id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
+function model(){return {theme:selectedTheme(),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
+  if(frameTheme!==state.theme.id){
+    win.setTitleBarOverlay(captionOverlay(state.theme));
+    win.setBackgroundColor(state.theme.tint);
+    frameTheme=state.theme.id;
+  }
   for(const wc of [win.webContents,panel?.webContents])if(wc&&!wc.isDestroyed())wc.send('desk:state',state);}
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
-  const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-98),width=Math.min(292,w-68);
-  const y=panelKey==='settings'?h-height-8:panelKey==='updates'?h-height-55:panelKey==='accounts'?145:panelKey==='preferences'?197:91;
-  panel.setBounds({x:w-52-width-5,y:Math.max(85,Math.min(h-height-6,y)),width,height});
+  const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
+  const y=panelKey==='settings'?h-height-8:panelKey==='updates'?h-height-55:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
+  panel.setBounds({x:w-52-width-5,y:Math.max(contentTop+3,Math.min(h-height-6,y)),width,height});
 }
 function openPanel(key,display=true){
   if(!panel)return;
   panelKey=key;drawer=true;positionPanel();win.contentView.addChildView(panel);panel.setVisible(true);if(!qa)panel.webContents.focus();
   if(display){panel.webContents.send('desk:panel',key);}
+  broadcast();
 }
 function hidePanel(){
   if(!drawer||!panel)return;
-  drawer=false;prompting=false;panel.setVisible(false);panel.webContents.send('desk:hidden');
+  drawer=false;prompting=false;panel.setVisible(false);panel.webContents.send('desk:hidden');broadcast();
 }
 
 function layout(){if(!win||win.isDestroyed())return;const [w,h]=win.getContentSize();
   const width=52;positionPanel();
-  const v=views.get(active);if(v)v.setBounds({x:0,y:82,width:Math.max(0,w-width),height:Math.max(0,h-82)});}
+  const v=views.get(active);if(v)v.setBounds({x:0,y:contentTop,width:Math.max(0,w-width),height:Math.max(0,h-contentTop)});}
 function select(id){if(!views.has(id))throw Error('标签已关闭');if(active&&views.has(active))win.contentView.removeChildView(views.get(active));
   recentTabs.delete(id);recentTabs.add(id);
   active=id;win.contentView.addChildView(views.get(id));if(drawer)win.contentView.addChildView(panel);layout();broadcast();}
@@ -247,7 +260,8 @@ async function boot(){
   await new Promise((ok,fail)=>{relay.once('error',fail);relay.listen(0,'127.0.0.1',ok);});
   cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
   session.fromPartition('persist:plan').setPermissionRequestHandler((_wc,_perm,cb)=>cb(false));
-  win=new BrowserWindow({width:1380,height:880,minWidth:740,minHeight:580,title:'MDY 计划站 · '+p.name,show:false,backgroundColor:'#f6f8f7',icon:path.join(dir,'plan.ico'),webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  const initialTheme=selectedTheme();
+  win=new BrowserWindow({width:1380,height:880,minWidth:740,minHeight:580,title:'MDY 计划站 · '+p.name,show:false,backgroundColor:initialTheme.tint,titleBarStyle:'hidden',titleBarOverlay:captionOverlay(initialTheme),icon:path.join(dir,'plan.ico'),webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   win.setAppDetails({appId:'MDY.PlanBrowser',appIconPath:path.join(dir,'plan.ico'),appIconIndex:0,
     relaunchCommand:'"'+path.join(home,'MDYPlan.exe')+'"',relaunchDisplayName:'MDY 计划站'});
   panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});

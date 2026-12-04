@@ -1,6 +1,6 @@
 # MDY 计划站浏览器
 
-[**下载安装 Windows 版**](https://github.com/jiang-dongwei/MDY/releases/download/browser-v0.9.5/MDY-Plan-Browser-0.9.5-win-x64.exe)
+[**下载安装 Windows 版**](https://github.com/jiang-dongwei/MDY/releases/download/browser-v0.9.6/MDY-Plan-Browser-0.9.6-win-x64.exe)
 
 双击安装包即可打开计划站。以后由浏览器自动检查更新。
 
