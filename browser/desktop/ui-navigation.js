@@ -4,7 +4,7 @@ function draw(s){
   const root=document.documentElement;
   root.style.setProperty('--caption-height',s.captionHeight+'px');
   root.style.setProperty('--toolbar-height',s.toolbarHeight+'px');
-  for(const button of document.querySelectorAll('#rail [data-op]:not([data-op=github],[data-op=guide])')){
+  for(const button of document.querySelectorAll('#rail [data-op]:not([data-op=github],[data-op=copyDom])')){
     button.setAttribute('aria-expanded',String(s.openPanel===button.dataset.op));
   }
   if(s.theme){

@@ -117,23 +117,44 @@ probe = r"""
     save(path.join(enabledTest.dir,'exit-background.json'),{pid:life(enabledTest).pid});
     for(let i=0;i<100&&life(enabledTest);i++)await new Promise(ok=>setTimeout(ok,100));
 
+    const step=name=>save(path.join(home,'guide-qa.json'),{name});step('DOM');
     const originalTab=active;
-    await actions('guide');
-    const manual=views.get(active).webContents;
-    if(!manual.getURL()||manual.isLoading())await new Promise(ok=>manual.once('did-finish-load',ok));
-    if(!await manual.executeJavaScript('document.querySelectorAll(".steps li").length===3 && [...document.images].length===3 && [...document.images].every(img=>img.naturalWidth>0) && !window.desk'))throw Error('Bundled guide failed to render');
-    if(model().tabs.find(t=>t.id===active).url!=='mdy://guide/')throw Error('Wrong guide address');
-    await actions('guide');if(active!==manual.id)throw Error('Duplicate guide tab');
-    await actions('closeTab',manual.id);if(active!==originalTab)throw Error('Guide lost work tab');
-    await actions('github');const repoTab=active;
+    const sitePage=views.get(originalTab).webContents;
+    await sitePage.executeJavaScript('document.body.append("界".repeat(140000))');
+    await actions('copyDom');
+    const expectedDom=await sitePage.executeJavaScript('document.documentElement.outerHTML');
+    if(qaClipboard!==expectedDom||expectedDom.length<=131072)throw Error('Raw DOM text differs');
+    if(await terminal.run(originalTab,'return globalThis.__xutuExportCache?.size'))throw Error('DOM export handle retained');
+    const originalCount=views.size;
+    step('open guide');await actions('panel','guide');
+    const ui=panel.webContents;
+    await ui.executeJavaScript('show("guide")');
+    for(const topic of ['账号','连接','对话','功能']){
+      step(topic);await ui.executeJavaScript('guideSection='+JSON.stringify(topic)+';show("guide")');
+      const loaded=await ui.executeJavaScript('Promise.all([...document.images].map(img=>img.complete ? img.naturalWidth>0 : new Promise(ok=>{img.onload=()=>ok(true);img.onerror=()=>ok(false)}))).then(rs=>rs.every(Boolean))');
+      if(!loaded)throw Error('Guide screenshot did not load');
+      const examples=await ui.executeJavaScript('[...document.querySelectorAll("[data-phrase]")].map(b=>b.dataset.phrase)');
+      for(const key of examples){
+        step(key);await ui.executeJavaScript('document.querySelector("[data-phrase='+key+']").onclick()');
+        if(qaClipboard!==guidePhrases[key])throw Error('Copied different guide phrase');
+      }
+    }
+    step('reopen');hidePanel();await actions('panel','guide');await ui.executeJavaScript('show("guide")');
+    if(!await ui.executeJavaScript('document.querySelector(".guide-topics [aria-pressed=true]").textContent==="功能" && document.querySelector("#body").textContent.includes("Ctrl+V")'))throw Error('Guide lost topic');
+    if(active!==originalTab||views.size!==originalCount)throw Error('Guide replaced working tab');
+    hidePanel();
+    step('repo');await actions('github');const repoTab=active;
     const repoContents=views.get(repoTab).webContents;
     if(!repoContents.getURL())await new Promise(ok=>{repoContents.once('did-navigate',ok);repoContents.once('did-fail-load',ok);});
+    const beforeRejected=qaClipboard;
+    await actions('copyDom').then(()=>{throw Error('Unexpected third-party export');},()=>{});
+    if(qaClipboard!==beforeRejected)throw Error('Rejected copy changed clipboard');
     await actions('github');
     if(active!==repoTab||!repoContents.getURL().startsWith('https://github.com/'+settings.repository))throw Error('GitHub tab did not open or reuse repository');
     await actions('closeTab',repoTab);
     if(active!==originalTab)throw Error('GitHub tab did not restore original');
     const initial=active;
-    await actions('newTab');
+    step('navigation');await actions('newTab');
     const newPage=views.get(active).webContents;
     if(!newPage.getURL())await new Promise(ok=>newPage.once('did-navigate',ok));
     if(newPage.getURL()!=='https://www.google.com/')throw Error('New tab homepage mismatch');
@@ -201,7 +222,8 @@ probe = r"""
     fs.writeFileSync(path.join(home,'shell.html'),shellHtml);
     if(model().theme.id!=='coral')throw Error('Palette not saved');
     if(await views.get(active).webContents.executeJavaScript('!!document.querySelector("[data-theme]") || !!document.documentElement.style.getPropertyValue("--accent")'))throw Error('Shell theme leaked into website');
-    for(const key of ['settings','accounts','connect','preferences']){
+    await panel.webContents.executeJavaScript('guideSection="对话"');
+    for(const key of ['guide','settings','accounts','connect','preferences']){
       await panel.webContents.executeJavaScript('show('+JSON.stringify(key)+')');
       const dom=await panel.webContents.executeJavaScript('(()=>{const copy=document.documentElement.cloneNode(true);const flags=[...document.querySelectorAll("input[type=checkbox]")];copy.querySelectorAll("input[type=checkbox]").forEach((n,i)=>n.toggleAttribute("checked",flags[i].checked));return copy.outerHTML;})()');
       fs.writeFileSync(path.join(home,key+'.html'),dom.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>');
@@ -229,6 +251,9 @@ login_fixture = r"""
   }
 """
 for before, after in [
+    ("let repositoryTab;", "let qaClipboard;let repositoryTab;"),
+    ("clipboard.writeText(guidePhrases[value]);", "qaClipboard=guidePhrases[value];"),
+    ("clipboard.writeText(html);", "qaClipboard=html;"),
     ("  win=new BrowserWindow(", login_fixture+"  win=new BrowserWindow("),
     ("release=await checkUpdates();", "release=await checkUpdates(undefined,async()=>Response.json([" + json.dumps(release) + "]));"),
     ("download(release,path.join(home,'downloads'))", "download(release,path.join(home,'downloads'),async()=>new Response((await import('node:stream')).Readable.toWeb(fs.createReadStream(" + json.dumps(str(component)) + "))))"),
@@ -249,7 +274,12 @@ def request(method,seq):
 assert request("initialize",1)["serverInfo"]["version"] == old
 child = hidden(old_dir, account)
 try:
-    wait_for(lambda: (root / "current").read_text().strip() == version or (profile / "last-error.json").exists())
+    def version_switched():
+        try:
+            return (root / "current").read_text().strip() == version
+        except FileNotFoundError:
+            return False
+    wait_for(lambda: version_switched() or (profile / "last-error.json").exists())
     if (profile / "last-error.json").exists():
         raise RuntimeError(read(profile / "last-error.json"))
     child.wait(15)
@@ -285,7 +315,7 @@ assert personal.read_bytes()==personal_before
 gateway.stdin.close()
 gateway.wait(10)
 edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
-for source,name,width,height in [('settings.html','配色.png',332,455),('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
+for source,name,width,height in [('guide.html','使用说明.png',332,455),('settings.html','配色.png',332,455),('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
     run(edge,'--headless','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
 (evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
     "窗口隐藏": True, "账号保留": True, "组件包SHA256": sha, "更新面板": read(root / "update-proof.json")}, ensure_ascii=False, indent=2), encoding="utf-8")

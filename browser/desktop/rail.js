@@ -5,10 +5,21 @@ async function show(key,preserve=false){
   $('drawer').hidden=false;
   if(!preserve)status('');
   $('body').replaceChildren();
-  $('title').textContent=({connect:'连接 AI',accounts:'账号',edit:'账号资料',add:'添加账号',preferences:'偏好',updates:'更新',settings:'设置',error:'提示'})[key];
+  $('title').textContent=({guide:'计划站使用说明',connect:'连接 AI',accounts:'账号',edit:'账号资料',add:'添加账号',preferences:'偏好',updates:'更新',settings:'设置',error:'提示'})[key];
   await cards.get(key)?.();
 }
-for(const b of document.querySelectorAll('[data-op]'))b.onclick=()=>work(()=>['github','guide'].includes(b.dataset.op)?api(b.dataset.op):api('panel',b.dataset.op));
+let copyStatusTimer;
+const copyButton=document.querySelector('[data-op=copyDom]');
+copyButton.onclick=async()=>{
+  clearTimeout(copyStatusTimer);
+  copyButton.disabled=true;
+  const notice=$('copyStatus');
+  notice.textContent='正在复制 DOM…';
+  try{await api('copyDom');notice.textContent='网页 DOM 已复制';}
+  catch(error){notice.textContent=error.message.replace(/^Error invoking remote method.*?Error: /,'');}
+  finally{copyButton.disabled=false;copyStatusTimer=setTimeout(()=>{notice.textContent='';},6500);}
+};
+for(const b of document.querySelectorAll('[data-op]:not([data-op=copyDom])'))b.onclick=()=>work(()=>b.dataset.op==='github'?api(b.dataset.op):api('panel',b.dataset.op));
 $('accountBack').onclick=()=>work(()=>show('accounts'));
 $('dismiss').onclick=()=>work(()=>api('dismiss'));
 window.desk.onPanel(key=>{

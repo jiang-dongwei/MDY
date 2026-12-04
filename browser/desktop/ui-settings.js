@@ -9,5 +9,4 @@ cards.set('settings',async()=>{
     }
     $('body').append(grid);
     const hide=check('隐藏旧计划栏',prefs.hideSidebar);hide.onchange=()=>work(()=>api('hideSidebar',hide.checked));
-    button('查看日志',async()=>{const rows=await api('logs');status(rows.slice(-20).reverse().map(r=>new Date(r.time).toLocaleString()+'  '+r.text).join('\n')||'暂无日志');});
 });

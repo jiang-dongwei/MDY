@@ -7,6 +7,8 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createRelay} from '../../mcp/relay.mjs';
 import {VERSION as terminalVersion} from '../../extension/core.js';
+import {guidePhrases} from './guide-phrases.mjs';
+import {assembleExport} from '../../extension/html-export.js';
 import {address,highlights} from './navigation.mjs';
 import {themes} from './themes.mjs';
 import {profileIdentity} from './identity.mjs';
@@ -20,9 +22,6 @@ import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mj
 import {github,setToken} from './github.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
 const guideAddress='mdy://guide/';
-const guideFile=pathToFileURL(path.join(dir,'guide','index.html')).href;
-function displayURL(url){return url===guideFile?guideAddress:url;}
-function loadAddress(url){return url===guideAddress||url==='mdy://guide'?guideFile:address(url);}
 const newTabPage='https://www.google.com/';
 const origin='https://plan.fpgabbs.cn',start=origin+'/workspace.html#projectTodos';
 const id=process.argv.find(a=>/^[0-9a-f]{12}$/.test(a));
@@ -38,7 +37,7 @@ function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...ro
 function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
 function life(a){try{const d=read(path.join(a.dir,'window.json'));return alive(d.pid)?d:null;}catch{return null;}}
 function writeLife(){save(path.join(p.dir,'window.json'),{pid:process.pid,hidden});}
-function saveTabs(){const urls=[...views.values()].map(v=>displayURL(v.webContents.getURL())).filter(u=>u===guideAddress||u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
+function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
 function retired(){return path.join(p.dir,'exit-background.json');}
 function launchEnabled(){for(const a of profiles())if(a.id!==id&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
 function maybeNotify(foreground=(win?.isFocused()||win?.webContents.isFocused()||views.get(active)?.webContents.isFocused())&&win?.isVisible()&&!win?.isMinimized()){
@@ -54,7 +53,7 @@ app.setPath('userData',path.join(p.dir,'browser-data'));
 app.setAppUserModelId('MDY.PlanBrowser');app.setName('MDY 计划站');Menu.setApplicationMenu(null);
 let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
-let repositoryTab,guideTab;
+let repositoryTab;
 const captionHeight=30;
 const toolbarHeight=82;
 const contentTop=captionHeight+toolbarHeight;
@@ -66,7 +65,7 @@ const views=new Map(), timers=[], recentTabs=new Set();
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function model(){return {theme:selectedTheme(),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
-  active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:displayURL(v.webContents.getURL()),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
+  active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
   if(frameTheme!==state.theme.id){
@@ -78,7 +77,7 @@ function broadcast(){if(!win||win.isDestroyed())return;const state=model();
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
   const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
-  const y=panelKey==='settings'?h-height-8:panelKey==='updates'?h-height-55:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
+  const y=panelKey==='settings'?h-height-58:panelKey==='updates'?h-height-108:panelKey==='guide'?h-height-158:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
   panel.setBounds({x:w-52-width-5,y:Math.max(contentTop+3,Math.min(h-height-6,y)),width,height});
 }
 function openPanel(key,display=true){
@@ -99,7 +98,7 @@ function select(id){if(!views.has(id))throw Error('标签已关闭');if(active&&
   recentTabs.delete(id);recentTabs.add(id);
   active=id;win.contentView.addChildView(views.get(id));if(drawer)win.contentView.addChildView(panel);layout();broadcast();}
 function create(url){
-  if(url!=='about:blank')url=loadAddress(url);const v=new WebContentsView({webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+  if(url!=='about:blank')url=address(url);const v=new WebContentsView({webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
   const wc=v.webContents;views.set(wc.id,v);select(wc.id);
   for(const name of ['will-navigate','will-redirect'])wc.on(name,(e,url)=>{if(!/^https?:\/\//i.test(url)&&url!=='about:blank')e.preventDefault();});
   wc.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url)||url==='about:blank')setImmediate(()=>create(url));return {action:'deny'};});
@@ -167,15 +166,10 @@ async function actions(op,value){
       const mine=await identity.inspect().catch(()=>({message:'会话未核验'}));
       return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a),...(a.id===id?{identity:mine}:{})}));
     }
-    case 'guide':{
-      hidePanel();
-      const existing=[...views.values()].find(v=>v.webContents.getURL()===guideFile);
-      const pending=views.get(guideTab)?.webContents;
-      if(existing)select(existing.webContents.id);
-      else if(pending&&!pending.getURL()&&pending.isLoading())select(guideTab);
-      else guideTab=create(guideAddress);
-      return;
-    }
+    case 'guidePhrases':return guidePhrases;
+    case 'copyGuidePhrase':
+      if(!Object.hasOwn(guidePhrases,value))throw Error('未知话术');
+      clipboard.writeText(guidePhrases[value]);return;
     case 'github':{
       hidePanel();
       const url='https://github.com/'+settings.repository;
@@ -213,6 +207,33 @@ async function actions(op,value){
       if(profiles().some(x=>x.id!==a.id&&loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');saveLogin(a,value);
       if(a.id===id&&value.enabled){const v=[...views.values()].find(v=>siteURL(v.webContents.getURL()));if(v)terminal.loaded(v.webContents.id);}
       if(a.id!==id&&value.enabled)spawnAccount(a.id,true);return;}
+    case 'copyDom':{
+      hidePanel();
+      const tabId=current(),wc=views.get(tabId).webContents;
+      const url=wc.getURL();
+      if(!siteURL(url))throw Error('请先切到要复制的计划站网页。');
+      let changed=false;
+      const watchNavigation=(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)changed=true;};
+      const checkTarget=()=>{
+        if(changed||active!==tabId||wc.isDestroyed()||wc.getURL()!==url)throw Error('目标网页已变化，请重新复制。');
+      };
+      const send=(action,params)=>terminal.send({kind:'export',tabId,action,params});
+      wc.on('did-start-navigation',watchNavigation);
+      let meta;
+      try{
+        meta=await send('begin',{kind:'raw'});
+        const html=await assembleExport(meta,offset=>{
+          checkTarget();
+          return send('chunk',{exportId:meta.exportId,offset});
+        });
+        checkTarget();
+        clipboard.writeText(html);
+      }finally{
+        wc.removeListener('did-start-navigation',watchNavigation);
+        if(meta)await send('release',{exportId:meta.exportId}).catch(()=>{});
+      }
+      return;
+    }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':{const file=path.join(home,'workspace-access.json');return fs.existsSync(file)?read(file).ids:[];}
     case 'prefsRead':return publicPrefs();
@@ -234,7 +255,7 @@ async function actions(op,value){
       const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({id:a.id,name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
     case 'tab':select(Number(value));return;
     case 'newTab':create(newTabPage);return;
-    case 'navigate':{const url=loadAddress(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
+    case 'navigate':{if(value===guideAddress||value==='mdy://guide'){openPanel('guide');return;}const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
     case 'refresh':views.get(current()).webContents.reload();return;
     case 'back':case 'forward':{const h=views.get(current()).webContents.navigationHistory;if(op==='back'&&h.canGoBack())h.goBack();if(op==='forward'&&h.canGoForward())h.goForward();return;}
     case 'closeTab':{const tab=Number(value)||active,v=views.get(tab);if(!v)return;
@@ -242,7 +263,6 @@ async function actions(op,value){
       recentTabs.delete(tab);
       if(tab===active)select([...recentTabs].at(-1));
       views.delete(tab);v.webContents.close();broadcast();return;}
-    case 'logs':return fs.existsSync(logs)?read(logs):[];
     case 'dismissNotice':if(staged)save(path.join(home,'last-update-notice.json'),{version:staged.version,next:Date.now()+10*60000});hidePanel();return;
     case 'theme':if(!themes.some(t=>t.id===value))throw Error('配色无效');save(themePath,{theme:value});broadcast();return;
     case 'preferences': return {themes,theme:selectedTheme().id,hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
@@ -299,7 +319,13 @@ async function boot(){
   ipcMain.handle('desk:action',(event,op,val)=>{if(![win.webContents,panel.webContents].includes(event.sender)||event.senderFrame!==event.sender.mainFrame||![localPage,localPage+'?panel=1'].includes(event.senderFrame.url))throw Error('未知面板');return actions(op,val);});
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
   const tabsFile=path.join(p.dir,'restart-tabs.json');
-  if(fs.existsSync(tabsFile)){const restored=read(tabsFile);fs.rmSync(tabsFile);const ids=restored.urls.map(create);if(ids.length)select(ids[restored.index]||ids[0]);else create(start);}else create(start);
+  let restoreGuide=false;
+  if(fs.existsSync(tabsFile)){
+    const restored=read(tabsFile);fs.rmSync(tabsFile);
+    const ids=restored.urls.map(url=>url===guideAddress?null:create(url));
+    restoreGuide=restored.urls[restored.index]===guideAddress;
+    select(ids[restored.index]||ids.find(Boolean)||create(start));
+  }else create(start);
   let failedSwitch='';
   if(loginInfo(p).enabled){
     try{const result=await identity.connect(false);if(!result.verified)failedSwitch=result.message;}
@@ -307,7 +333,7 @@ async function boot(){
     if(failedSwitch)log('未切换成功：'+failedSwitch);
   }
   writeLife();log(hidden?'后台账号已启动':'浏览器已启动');
-  if(!qa&&!hidden){win.show();if(failedSwitch)openPanel('accounts');}
+  if(!qa&&!hidden){win.show();if(failedSwitch)openPanel('accounts');else if(restoreGuide)openPanel('guide');}
   if(process.argv.includes('--launch-group')){launchEnabled();const re=process.argv.find(a=>a.startsWith('--restore='));if(re)for(const rid of re.slice(10).split(',').filter(Boolean))if(rid!==id&&!life(profile(rid)))spawnAccount(rid,true);}
   timers.push(setInterval(()=>{const stop=fs.existsSync(retired())?read(retired()):null;if(stop?.pid===process.pid){if(stop.restart)saveTabs();app.quit();}else if(hidden&&owner&&!alive(owner))app.quit();},500));
   if(!hidden){updates();syncPreferences(github).catch(()=>{});}

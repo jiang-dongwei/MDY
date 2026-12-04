@@ -62,7 +62,7 @@ try:
         print('hidden Chromium + relay receipt',status,flush=True)
         assert status.get('extensionVersion')=='5.4.0' and status.get('bridge')=='connected'
         ui=json.loads((root/'profiles'/a['id']/'qa-ui.json').read_text())
-        assert ui['width']==52 and ui['address'] and ui['tabs'] and not ui['visible'] and ui['native'] and ui['controls']==['connect','accounts','preferences','guide','github','updates','settings'],ui
+        assert ui['width']==52 and ui['address'] and ui['tabs'] and not ui['visible'] and ui['native'] and ui['controls']==['connect','accounts','preferences','copyDom','guide','updates','settings','github'],ui
         print('native rail',ui,flush=True)
         configs.append(cfg)
         print('registered Codex tools',stdio(a['id']),flush=True)
