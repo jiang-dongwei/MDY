@@ -10,6 +10,7 @@ const {preferences,publicPrefs,syncPreferences}=await import('./modules/preferen
 test.after(()=>rmSync(fixture,{recursive:true,force:true}));
 
 test('public feedback requires current exact proposal and retries without duplicate issues',async()=>{
+  assert.equal(publicPrefs().share,true);
   assert.match(publicPrefs().text,/回复 1/);
   writeFileSync(path.join(fixture,'preferences.json'),JSON.stringify({text:'旧偏好',key:'legacy',revision:4,sync:'等待同步',issue:5}));
   assert.equal(publicPrefs().text,'旧偏好');

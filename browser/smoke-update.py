@@ -16,7 +16,7 @@ installer = args.installer.resolve(strict=True)
 evidence = args.evidence.resolve()
 evidence.mkdir(exist_ok=True, parents=True)
 root = Path(tempfile.mkdtemp(prefix="mdy-browser-qa-update-")).resolve()
-env = {**os.environ, "MDY_BROWSER_HOME": str(root), "CODEX_HOME": str(root / "qa-codex")}
+env = {**os.environ, "MDY_BROWSER_HOME": str(root), "CODEX_HOME": str(root / "qa-codex"), "MDY_QA_HIDDEN":"1"}
 Path(env['CODEX_HOME']).mkdir(exist_ok=True)
 flags = subprocess.CREATE_NO_WINDOW
 print("Isolated install:", root, flush=True)
@@ -93,11 +93,19 @@ probe = r"""
     if(loginInfo(disabledTest).enabled||!loginInfo(disabledTest).saved)throw Error('关闭自动登录时密码记录错误');
     const credPath=path.join(enabledTest.dir,'terminal');
     if(fs.readdirSync(credPath).some(f=>fs.readFileSync(path.join(credPath,f),'utf8').includes('offline-password-qa')))throw Error('明文密码');
+    saveLogin(p,{account:'offline-qa-b',password:'offline-password-qa',enabled:false});
+    const mismatched=await identity.inspect();
+    if(mismatched.verified||mismatched.session!=='identity_mismatch')throw Error('Wrong existing session accepted');
+    await identity.requireVerified().then(()=>{throw Error('Expected refusal');},()=>{});
+    await actions('account',p.id);
+    if(!(await identity.inspect()).verified)throw Error('Current window switch failed');
     launchEnabled();
     for(let i=0;i<150&&!life(enabledTest);i++)await new Promise(ok=>setTimeout(ok,100));
     if(!life(enabledTest)?.hidden||life(disabledTest))throw Error('自动启动账号不匹配');
     const selection=await actions('connect',[p.id,enabledTest.id]);
     if(read(path.join(home,'workspace-access.json')).ids.length!==2)throw Error('账号选择未生效');
+    await actions('account',enabledTest.id);
+    await actions('account',p.id);
     const credentials=read(path.join(enabledTest.dir,'connection.json'));
     let loginVerified=false;
     for(let i=0;i<24;i++){
@@ -119,6 +127,9 @@ probe = r"""
     if(active!==originalTab)throw Error('GitHub tab did not restore original');
     const initial=active;
     await actions('newTab');
+    const newPage=views.get(active).webContents;
+    if(!newPage.getURL())await new Promise(ok=>newPage.once('did-navigate',ok));
+    if(newPage.getURL()!=='https://www.google.com/')throw Error('New tab homepage mismatch');
     const localServer=(await import('node:http')).createServer((_req,res)=>res.end('<title>Browser QA</title>'));
     await new Promise(ok=>localServer.listen(0,'127.0.0.1',ok));
     const base='http://127.0.0.1:'+localServer.address().port;
@@ -149,7 +160,13 @@ probe = r"""
     save(path.join(home,'update-proof.json'),{...proof,visible:win.isVisible()});
     await new Promise(ok=>setTimeout(ok,300));
     // Render the panel's actual DOM and stylesheet in a hidden window for a reproducible preview.
-    panel.webContents.send('desk:notice',{version:release.version,notes:['MCP 分模块更新，原连接自动切换','地址栏和多标签页','账号卡片保留未保存草稿']});
+    hidePanel();maybeNotify(true);
+    if(!prompting)throw Error('First foreground reminder missing');
+    await actions('dismissNotice');maybeNotify(true);
+    if(prompting)throw Error('Reminder ignored snooze');
+    const reminderFile=path.join(home,'last-update-notice.json');
+    save(reminderFile,{version:release.version,next:Date.now()-1});maybeNotify(true);
+    if(!prompting||win.isVisible())throw Error('Repeat update reminder failed');
     await new Promise(ok=>setTimeout(ok,100));
     const markup=await panel.webContents.executeJavaScript('document.documentElement.outerHTML');
 
@@ -159,7 +176,10 @@ probe = r"""
     const shellMarkup=await win.webContents.executeJavaScript('document.documentElement.outerHTML');
     const shellHtml=shellMarkup.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>';
     fs.writeFileSync(path.join(home,'shell.html'),shellHtml);
-    for(const key of ['accounts','connect','preferences']){
+    await actions('theme','violet');
+    if(model().theme.id!=='violet')throw Error('Palette not saved');
+    if(await views.get(active).webContents.executeJavaScript('!!document.querySelector("[data-theme]") || !!document.documentElement.style.getPropertyValue("--accent")'))throw Error('Shell theme leaked into website');
+    for(const key of ['settings','accounts','connect','preferences']){
       await panel.webContents.executeJavaScript('show('+JSON.stringify(key)+')');
       const dom=await panel.webContents.executeJavaScript('(()=>{const copy=document.documentElement.cloneNode(true);const flags=[...document.querySelectorAll("input[type=checkbox]")];copy.querySelectorAll("input[type=checkbox]").forEach((n,i)=>n.toggleAttribute("checked",flags[i].checked));return copy.outerHTML;})()');
       fs.writeFileSync(path.join(home,key+'.html'),dom.replace(/<meta[^>]*http-equiv[^>]*>/i,'').replace(/<link[^>]+>/,'<style>'+css+'</style>').split('<script')[0]+'</body></html>');
@@ -172,16 +192,16 @@ probe = r"""
 """
 login_fixture = r"""
   if(qa){
-    let actor=null;
+    let username='wrong-fixture';
     const loginPage='<form id="cloudLoginForm" method="post"><input name="account"><input name="password" type="password"><button>Login</button></form><script>cloudLoginForm.onsubmit=async e=>{e.preventDefault();await fetch("/qa-login",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(cloudLoginForm)))});};</script>';
     session.fromPartition('persist:plan').protocol.handle('https',async req=>{
       const url=new URL(req.url);
-      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/qa-login'){
+      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/login'){
         const form=await req.json();
-        if(form.account==='offline-qa-a'&&form.password==='offline-password-qa')actor=form.account;
-        return Response.json({ok:!!actor});
+        if(['offline-qa-a','offline-qa-b'].includes(form.username)&&form.password==='offline-password-qa')username=form.username;
+        else return Response.json({error:'bad credentials'},{status:401});
       }
-      if(url.pathname.startsWith('/api/'))return Response.json({actor});
+      if(url.pathname.startsWith('/api/'))return Response.json({actor:'QA '+username,username});
       return new Response(url.hostname==='plan.fpgabbs.cn'?loginPage:'<title>Repository</title>',{headers:{'Content-Type':'text/html'}});
     });
   }
@@ -225,17 +245,16 @@ finally:
         try: child.wait(8)
         except subprocess.TimeoutExpired: child.terminate()
 (profile / "qa-close").unlink(missing_ok=True)
-(profile / "qa-ui.json").unlink()
-child = hidden(current_dir, account)
+old_pid=child.pid
 try:
-    wait_for(lambda: (profile / "qa-ui.json").exists())
+    wait_for(lambda: (profile / "qa-ui.json").exists() and read(profile / "qa-ui.json").get("version")==version and read(profile / "qa-ui.json").get("pid")!=old_pid)
     assert not read(profile / "qa-ui.json")["visible"]
     status = json.loads(run(current_dir / "runtime/node.exe", current_dir / "browser/cli.mjs", "status", account).stdout)
     assert status.get("ok", True) and ("5.4.0" in str(status) or status.get("status")), status
     print("Installed browser relaunch and status:", status, flush=True)
 finally:
     (profile / "qa-close").touch()
-    child.wait(15)
+    wait_for(lambda: not list((root/"profiles").glob("*/session.lock")))
 run(root / "MDYPlan.exe", "--rollback", "--qa-no-launch")
 assert (root / "current").read_text().strip() == old and (root / "previous").read_text().strip() == version
 assert read(profile / "profile.json") == profile_before
@@ -244,7 +263,7 @@ assert personal.read_bytes()==personal_before
 gateway.stdin.close()
 gateway.wait(10)
 edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
-for source,name,width,height in [('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
+for source,name,width,height in [('settings.html','配色.png',332,455),('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
     run(edge,'--headless','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
 (evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
     "窗口隐藏": True, "账号保留": True, "组件包SHA256": sha, "更新面板": read(root / "update-proof.json")}, ensure_ascii=False, indent=2), encoding="utf-8")

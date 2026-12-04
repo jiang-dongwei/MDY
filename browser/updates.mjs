@@ -25,7 +25,7 @@ export function choose(releases,current) {
       const body=release.body||'';
       const note=body.match(/<!-- mdy-update (\S+) ([a-f0-9]{64}) (\d{1,10}) -->/);
       if(name===names[1]&&note?.[1]===names[0]&&Number(note[3])>0){
-        best={version,name:names[0],url:'https://raw.githubusercontent.com/'+repo+'/'+release.tag_name+'/browser/distribution/windows-update.exe',digest:note[2],size:Number(note[3]),notes:body.replace(note[0],'').trim().slice(0,3000)};
+        best={version,name:names[0],url:'https://raw.githubusercontent.com/'+repo+'/'+release.tag_name+'/browser/distribution/windows-update.exe',digest:note[2],size:Number(note[3]),fullInstaller:{name,url,digest:asset.digest.slice(7),size:asset.size},notes:body.replace(note[0],'').trim().slice(0,3000)};
         break;
       }
       best={version,name,url,digest:asset.digest.slice(7),size:asset.size,notes:(release.body||'').slice(0,3000)};break;

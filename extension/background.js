@@ -25,7 +25,7 @@ const autoLogin=rememberedLogin(privateStore,{
  inspectSession: inspectLogin,
  submit:async(tab,values)=>(await chrome.scripting.executeScript({target:{tabId:tab.id},world:'ISOLATED',func:triggerLogin,args:[values]}))[0]?.result
 });
-chrome.tabs?.onUpdated?.addListener((id,change,tab)=>{if(change.status==='complete'&&tab.url?.startsWith('https://plan.fpgabbs.cn/'))autoLogin.onPage(tab).catch(()=>{});});
+chrome.tabs?.onUpdated?.addListener((id,change,tab)=>{if(!globalThis.mdyDesktopIdentity&&change.status==='complete'&&tab.url?.startsWith('https://plan.fpgabbs.cn/'))autoLogin.onPage(tab).catch(()=>{});});
 
 async function inspectLogin(tab) {
  try {
@@ -205,6 +205,10 @@ const mcpBridge = startMcpBridge({
  browserStatus: async (target, login) => {
   const {enabled: autoLoginEnabled} = await autoLogin.status();
   const report = {extensionVersion: VERSION, selection: target.selection, tabId: target.tab?.id ?? null, autoLoginEnabled};
+  if(globalThis.mdyDesktopIdentity){
+    try{return {...report,browserVersion:globalThis.mdyDesktopIdentity.browserVersion,...await (login?globalThis.mdyDesktopIdentity.connect(true):globalThis.mdyDesktopIdentity.inspect())};}
+    catch(error){return {...report,accountId:globalThis.mdyDesktopIdentity.id,verified:false,session:'verification_failed',message:error.message};}
+  }
   if (!target.tab) return {...report, session: 'no_target'};
   const tab = target.tab;
   const action = login ? await autoLogin.onPage(tab) : null;

@@ -1,6 +1,11 @@
 function locationFocus(){$('address').focus();$('address').select();}
 function draw(s){
-  state=s;const tab=s.tabs.find(t=>t.id===s.active);
+  state=s;
+  if(s.theme){
+    const root=document.documentElement;root.style.setProperty('--accent',s.theme.accent);root.style.setProperty('--tint',s.theme.tint);
+    for(const chip of document.querySelectorAll('[data-theme]'))chip.setAttribute('aria-pressed',String(chip.dataset.theme===s.theme.id));
+  }
+  const tab=s.tabs.find(t=>t.id===s.active);
   if(lastActive!==s.active||!editingAddress)$('address').value=tab?.url==='about:blank'?'':tab?.url||'';
   lastActive=s.active;$('back').disabled=!tab?.back;$('forward').disabled=!tab?.forward;
   const signature=JSON.stringify([s.active,s.tabs.map(t=>[t.id,t.title])]);

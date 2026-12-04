@@ -17,9 +17,12 @@ async function main(){
   if(op==='launch'){
     let p=profiles().sort((a,b)=>a.slot-b.slot)[0];
     if(!p){try{p=createProfile('账号 1',1);}catch(e){p=profiles()[0];if(!p)throw e;}}
+    const chosen=path.join(home,'active-profile.json');
+    if(fs.existsSync(chosen)){const preferred=profiles().find(a=>a.id===read(chosen).id);if(preferred)p=preferred;}
     const restart=path.join(home,'restart-accounts.json'),args=['--launch-group'];
     if(fs.existsSync(restart)){const saved=read(restart);p=profile(saved.active);args.push('--restore='+saved.others.join(','));fs.rmSync(restart);}
-    detached(path.resolve(here,'../engine/MDYWorkspace.exe'),[path.join(here,'desktop'),p.id,...args]);return {id:p.id};
+    if(process.env.MDY_QA_HIDDEN==='1'&&path.basename(home).startsWith('mdy-browser-qa-'))args.push('--smoke');
+    detached(path.resolve(here,'../engine/MDYWorkspace.exe'),[p.id,...args]);return {id:p.id};
   }
   if(op==='list')return {accounts:profiles().map(({id,name,slot})=>({id,name,slot}))};
   if(op==='add'){const {id,name}=createProfile(arg);return {id,name};}

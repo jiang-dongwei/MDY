@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {storeFor} from './accounts.mjs';
-import {here,read,save} from '../common.mjs';
+import {here,read,save,settings} from '../common.mjs';
 
 const origin='https://plan.fpgabbs.cn';
 const siteSource=fs.readFileSync(path.resolve(here,'../extension/content.js'),'utf8');
 const world=742;
 const allowedFunctions=new Set(['capturePage','pageChunk','releasePageExport','triggerLogin','probeNativeCompatibility','readNativeAnalysis']);
 function event(){const callbacks=new Set();return {addListener:fn=>callbacks.add(fn),emit:(...args)=>{for(const fn of callbacks)fn(...args);}};}
-export async function attachTerminal(p,conn,views,getActive,select,create) {
+export async function attachTerminal(p,conn,views,getActive,select,create,identity) {
   const messages=event(),changes=event(),loaded=event(),startup=event(),alarms=event();
   let listener;
   const privateStore=storeFor(p);
@@ -37,13 +37,17 @@ export async function attachTerminal(p,conn,views,getActive,select,create) {
     storage:{local,onChanged:changes},alarms:{create(){},onAlarm:alarms},
     tabs:{onUpdated:loaded,get:async id=>item(id),query:async()=>[...views.keys()].map(item).filter(t=>t.url.startsWith(origin+'/')),
       update:async id=>{select(id);return item(id);},create:async({url})=>item(create(url)),
-      sendMessage:async(id,msg)=>run(id,'globalThis.__mdyRegisterSiteHandler=fn=>{globalThis.__mdyHandle=fn;};'+siteSource+'\nreturn globalThis.__mdyHandle('+JSON.stringify(msg)+');')},
+      sendMessage:async(id,msg)=>{const info=await identity.requireVerified();const value=await run(id,'globalThis.__mdyRegisterSiteHandler=fn=>{globalThis.__mdyHandle=fn;};'+siteSource+'\nreturn globalThis.__mdyHandle('+JSON.stringify(msg)+');');
+        if(msg.kind==='api'&&msg.path==='/api/session'&&value?.ok&&value.data?.username!==info.expectedUsername)throw Error('账号身份已变化');
+        return value;}},
     scripting:{executeScript:async({target,func,args=[],world:where,files})=>{
+      await identity.requireVerified();
       if(files?.[0]==='content.js')return [];
       if(!func||!allowedFunctions.has(func.name))throw Error('不支持的浏览器动作');
       return [{result:await run(target.tabId,'return ('+func.toString()+')(...'+JSON.stringify(args)+');',where==='MAIN')}];
     }}
   };
+  globalThis.mdyDesktopIdentity={...identity,browserVersion:settings.version};
   globalThis.chrome=chrome;globalThis.mdyDesktopPrivateStore=privateStore;
   await import('../../extension/background.js');
   const timer=setInterval(()=>alarms.emit({name:'xutu-mcp'}),30000);timer.unref();

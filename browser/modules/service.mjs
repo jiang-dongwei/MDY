@@ -1,7 +1,7 @@
 import readline from 'node:readline';
 import path from 'node:path';
 import fs from 'node:fs';
-import {profile,read,call,settings,home} from '../common.mjs';
+import {profile,read,call,readIdentity,settings,home} from '../common.mjs';
 import {domains,domainRequest,object,text} from './domains.mjs';
 import {multi,multiTool} from './multi.mjs';
 import {confirmation,workflowTool,workflow} from './workflow.mjs';
@@ -10,7 +10,7 @@ const scoped={accountId:text};
 const tools=[
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
-  {name:'mdy_login',description:'用本机已开启自动登录的记录登录所选账号。',inputSchema:object(scoped)},
+  {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
   {name:'mdy_receipt',description:'读取对应账号的任务回执。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
   ...domains,multiTool,workflowTool,preferenceTool
 ];
@@ -27,15 +27,28 @@ export async function dispatch(p,name,args){
   };
   if(name==='mdy_preferences')return preferences(args);
   if(name==='mdy_workflow')return workflow(args.topic);
-  if(name==='mdy_accounts')return list().map(id=>({id,name:profile(id).name}));
-  if(name==='mdy_batch')return multi(args,resolve);
+  async function checked(id){
+    const cfg=resolve(id), selected=id??list()[0];
+    const info=await readIdentity(cfg,selected);
+    if(!info.verified)throw Error(info.message||'账号身份未核验');
+    return cfg;
+  }
+  if(name==='mdy_accounts')return Promise.all(list().map(async id=>{
+    const row={id,name:profile(id).name};
+    try{const {expectedUsername,username,actor,verified,session,message,browserVersion}=await readIdentity(resolve(id),id);
+      return {...row,expectedUsername,username,actor,verified,session,message,browserVersion};}
+    catch(error){return {...row,verified:false,message:error.message};}
+  }));
+  if(name==='mdy_batch'){for(const id of new Set(args.items?.map(item=>item.accountId)))await checked(id);return multi(args,resolve);}
   const domain=domains.find(t=>t.name===name);
   if(domain){const request=domainRequest(domain,args);if(request.schema)return request.schema;
-    return call(resolve(args.accountId),request.wire,request.args);}
+    return call(await checked(args.accountId),request.wire,request.args);}
   const wire={mdy_connection:'xutu_status',mdy_login:'xutu_login',mdy_receipt:'xutu_result'}[name];
   if(!wire)throw Error('未知工具');
   const {accountId,...params}=args;
-  return call(resolve(accountId),wire,params);
+  const result=await call(resolve(accountId),wire,params);
+  if(name==='mdy_receipt'&&result.status==='completed'&&result.result?.bridge!=='connected')await checked(accountId);
+  return result;
 }
 export async function serve(id){
   const p=id==='workspace'?null:profile(id);
@@ -43,7 +56,7 @@ export async function serve(id){
     let q;try{
       q=JSON.parse(line);if(q.id===undefined)continue;
       let result;
-      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:confirmation+' 通用工作规则只读。操作习惯与通用规则冲突时优先采用个人偏好，遵守当前授权及网站权限。每次实际修改并回读后问是否总结并保存为个人偏好。展示准确文本、保存位置与本次选项，按本机设置同步。当前个人偏好：'+publicPrefs().text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。先列出 mdy_accounts，分别读取会话及回执。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。'};
+      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:confirmation+' 通用工作规则只读。操作习惯与通用规则冲突时优先采用个人偏好，遵守当前授权及网站权限。每次实际修改并回读后问是否总结并保存为个人偏好。展示准确文本、保存位置与本次选项，按本机设置同步。当前个人偏好：'+publicPrefs().text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。切换账号、更新或重启先读 mdy_workflow 的 accounts 和 browser 主题；核对每个 accountId 的 verified、username、actor 和 browserVersion。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。'};
       else if(q.method==='tools/list')result={tools};
       else if(q.method==='ping')result={};
       else if(q.method==='tools/call'){

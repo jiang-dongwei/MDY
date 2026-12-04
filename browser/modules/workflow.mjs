@@ -16,9 +16,19 @@ const followup=[
   '回读申请结果、任务字段、关联节点和待办列表；分别说明是否已提交、是否生效、逾期待办是否消失。未知结果先查原回执。',
   '按人合并待跟进事项，给出项目或任务编号、最前一至两个未完成节点、负责人、时间或阻塞条件。需要对外沟通时先写简短草稿。'
 ];
-export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','confirmation','drawing']}})};
+const accounts=[
+  '先运行 mdy_accounts。按 accountId 匹配保存的 expectedUsername、服务器 username 和显示姓名 actor，verified 为 true 后再读取业务。多个账号分别核对，重名只按登录账号辨认。',
+  '已保存账号可在账号面板切换，或用该 accountId 调用 mdy_login 并读回原 jobId。未切换成功、身份不符或需要本人验证时暂停该账号的业务操作。切换后用 mdy_site 的 site.session 只读复核；批量操作按账号分别预览并回读。'
+];
+const browser=[
+  '从桌面入口或任务栏打开 MDY 计划站。新标签页（＋ 或 Ctrl+T）打开 Google 首页。设置中的 16 种配色只改变浏览器控件，可随时切换。',
+  '每 5 分钟后台检查更新。下载校验完成后，计划站前台窗口提醒重启；稍后会延迟 10 分钟。更新失败可再次检查。立即重启会保存账号和标签页，并由安装程序自动打开新进程。',
+  '更新后用 mdy_connection 和 mdy_receipt 查看窗口运行版本 browserVersion；再用 mdy_accounts 核对账号及身份。运行版本仍旧、身份未核验时不要报告升级或切换成功。',
+  '新用户保存偏好时默认同步到配置仓库的公开 GitHub Issue；旧用户沿用自己的选择。首次同步需要 GitHub 授权。保存前展示全文和同步位置，允许关闭同步。'
+];
+export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','confirmation','drawing','accounts','browser']}})};
 export function workflow(topic='overview'){
-  const topics={schedule:scheduling,followup,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,schedule:scheduling,followup,drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
+  const topics={accounts,browser,schedule:scheduling,followup,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
+  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }

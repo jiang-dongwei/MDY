@@ -71,9 +71,11 @@ def build(args):
             for f in (HERE/'desktop').iterdir():
                 if f.is_file(): z.write(f,'browser/desktop/'+f.name)
             z.write(HERE/'plan.ico','browser/desktop/plan.ico')
+            z.writestr('engine/resources/app/package.json',json.dumps({'name':'mdy-plan-browser','productName':'MDY 计划站','version':version,'main':'main.cjs'},ensure_ascii=False))
+            z.write(HERE/'engine-entry.cjs','engine/resources/app/main.cjs')
             with zipfile.ZipFile(chrome) as chromium:
                 for f in chromium.infolist():
-                    if f.is_dir(): continue
+                    if f.is_dir() or f.filename=='resources/default_app.asar': continue
                     relative='MDYWorkspace.exe' if f.filename=='electron.exe' else f.filename
                     if '..' in Path(relative).parts: raise ValueError('Invalid engine archive')
                     with chromium.open(f) as src,z.open('engine/'+relative,'w',force_zip64=True) as dst: shutil.copyfileobj(src,dst,1<<20)
@@ -85,7 +87,7 @@ def build(args):
         # Component releases reuse the installed version's pinned engine and Node.
         with zipfile.ZipFile(payload) as full,zipfile.ZipFile(work/'components.zip','w',compression=zipfile.ZIP_DEFLATED) as small:
             for member in full.namelist():
-                if not member.startswith(('engine/','runtime/')): small.writestr(member,full.read(member))
+                if member.startswith('engine/resources/app/') or not member.startswith(('engine/','runtime/')): small.writestr(member,full.read(member))
         small_name='MDY-Components-'+version+'-electron-'+rev+'-node-'+sha256(runtime/'node.exe')[:12]+'-win-x64.exe'
         compile_program(small_name,['Installer.cs'],work,assembly,resource=work/'components.zip')
         shutil.copy2(work/small_name,OUT/small_name)

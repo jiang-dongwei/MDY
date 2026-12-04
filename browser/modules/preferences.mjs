@@ -16,7 +16,9 @@ function state(){
     return s;
   }
   const prior=[scopedLegacy,legacyFile].find(f=>fs.existsSync(f));
-  return {text:(prior&&read(prior).text)||defaultPreference,revision:0,share:false,sync:'仅本机'};
+  const legacy=prior?read(prior):null;
+  const share=legacy?legacy.share===true:true;
+  return {text:legacy?.text||defaultPreference,revision:0,share,sync:share?'保存后同步':'仅本机'};
 }
 async function modify(fn){
   fs.mkdirSync(path.dirname(file),{recursive:true});let fd;

@@ -8,6 +8,6 @@ export function address(value){
   return url.href;
 }
 export function highlights(notes){
-  return String(notes||'').split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('#')&&!s.startsWith('http'))
+  return String(notes||'').split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('#')&&!s.startsWith('http')&&!s.startsWith('[')&&!s.startsWith('<!--'))
     .map(s=>s.replace(/^(?:[-*•]|\d+[.)])\s*/,'').slice(0,100)).filter(Boolean).slice(0,3);
 }

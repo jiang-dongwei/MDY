@@ -8,7 +8,10 @@ import {promisify} from 'node:util';
 import {createRelay} from '../../mcp/relay.mjs';
 import {VERSION as terminalVersion} from '../../extension/core.js';
 import {address,highlights} from './navigation.mjs';
-import {loginInfo,saveLogin} from './accounts.mjs';
+import {themes} from './themes.mjs';
+import {profileIdentity} from './identity.mjs';
+import {readIdentity} from '../common.mjs';
+import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
 import {attachTerminal} from './host.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
@@ -16,6 +19,7 @@ import {clientConfig} from '../client-setup.mjs';
 import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mjs';
 import {github,setToken} from './github.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
+const newTabPage='https://www.google.com/';
 const origin='https://plan.fpgabbs.cn',start=origin+'/workspace.html#projectTodos';
 const id=process.argv.find(a=>/^[0-9a-f]{12}$/.test(a));
 const qa=process.argv.includes('--smoke') && path.basename(home).startsWith('mdy-browser-qa-');
@@ -23,6 +27,8 @@ const p=profile(id);
 let hidden=process.argv.includes('--background');
 let owner=Number(process.argv.find(a=>a.startsWith('--owner='))?.slice(8));
 let staged=null,prompting=false,panel=null,panelKey='',panelHeight=178;
+const themePath=path.join(home,'appearance.json');
+function selectedTheme(){try{return themes.find(t=>t.id===read(themePath).theme)||themes[0];}catch{return themes[0];}}
 const logs=path.join(p.dir,'activity.json');
 function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...rows.slice(-79),{time:new Date().toISOString(),text}]);}
 function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
@@ -31,21 +37,24 @@ function writeLife(){save(path.join(p.dir,'window.json'),{pid:process.pid,hidden
 function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
 function retired(){return path.join(p.dir,'exit-background.json');}
 function launchEnabled(){for(const a of profiles())if(a.id!==id&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
-function maybeNotify(){if(!staged||prompting||!win?.isFocused()||!win.isVisible()||win.isMinimized())return;
+function maybeNotify(foreground=(win?.isFocused()||win?.webContents.isFocused()||views.get(active)?.webContents.isFocused())&&win?.isVisible()&&!win?.isMinimized()){
+  if(!staged||prompting||!foreground)return;
   const file=path.join(home,'last-update-notice.json');
-  if(fs.existsSync(file)&&read(file).version===staged.version)return;
+  const previous=fs.existsSync(file)?read(file):null;
+  if(previous?.version===staged.version&&previous.next>Date.now())return;
   if(drawer)return;
-  save(file,{version:staged.version});prompting=true;openPanel('updates',false);
+  save(file,{version:staged.version,next:Date.now()+10*60000});prompting=true;openPanel('updates',false);
   panel.webContents.send('desk:notice',{version:staged.version,notes:highlights(staged.notes)});
 }
 app.setPath('userData',path.join(p.dir,'browser-data'));
-app.setName('MDY 计划站');Menu.setApplicationMenu(null);
+app.setAppUserModelId('MDY.PlanBrowser');app.setName('MDY 计划站');Menu.setApplicationMenu(null);
+let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
 const views=new Map(), timers=[], recentTabs=new Set();
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
-function model(){return {id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
+function model(){return {theme:selectedTheme(),id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
@@ -92,7 +101,7 @@ function keyboard(event,input){
   if(input.control&&['l','t','w','r','tab'].includes(key)){
     event.preventDefault();
     if(key==='l'){win.webContents.focus();win.webContents.send('desk:address');}
-    if(key==='t'){create('about:blank');win.webContents.focus();win.webContents.send('desk:address');}
+    if(key==='t'){create(newTabPage);win.webContents.focus();win.webContents.send('desk:address');}
     if(key==='w')actions('closeTab',active);
     if(key==='r')actions('refresh');
     if(key==='tab'){const ids=[...views.keys()];select(ids[(ids.indexOf(active)+(input.shift?-1:1)+ids.length)%ids.length]);}
@@ -102,18 +111,25 @@ function keyboard(event,input){
 }
 async function updates(){if(checking)return checking;checking=(async()=>{
   try{release=await checkUpdates();lastCheck=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    if(!release&&staged)release=staged;
     if(!release)staged=null;
-    else if(staged?.version!==release.version||staged?.digest!==release.digest){
+    else if(staged?.version!==release.version||(staged.sourceDigest||staged.digest)!==release.digest){
       const folder=path.join(home,'downloads');
-      const file=await preparedFile(release,folder)||await download(release,path.join(home,'downloads'));
-      await promisify(execFile)(file,['--prepare-only'],{windowsHide:true,timeout:180000});
-      save(path.join(folder,'prepared-'+release.digest+'.json'),{file});staged={...release,file};log('新版 '+release.version+' 已下载并校验');
+      let candidate=release,file;
+      const prepare=file=>promisify(execFile)(file,['--prepare-only'],{windowsHide:true,timeout:180000,env:{...process.env,MDY_BROWSER_HOME:home}});
+      try{file=await preparedFile(release,folder)||await download(release,path.join(home,'downloads'));await prepare(file);}
+      catch(error){
+        if(!release.fullInstaller)throw error;
+        candidate={...release,...release.fullInstaller};
+        file=await preparedFile(candidate,folder)||await download(candidate,folder);await prepare(file);
+      }
+      save(path.join(folder,'prepared-'+candidate.digest+'.json'),{file});staged={...candidate,sourceDigest:release.digest,file};log('新版 '+release.version+' 已下载并校验');
     }
     checkError='';
   }catch(e){checkError=e.message;}
 })().finally(()=>{checking=null;broadcast();maybeNotify();});broadcast();return checking;}
 function spawnAccount(pid,background=false){
-  const args=[dir,pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
+  const args=[pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
   spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true}).unref();
 }
 async function prepareRestart(){
@@ -130,7 +146,10 @@ async function actions(op,value){
     case 'dismiss':hidePanel();return;
     case 'resizePanel':panelHeight=Math.max(92,Math.min(410,Number(value)||178));positionPanel();return;
     case 'updates': await updates();return model();
-    case 'accounts':return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a)}));
+    case 'accounts':{
+      const mine=await identity.inspect().catch(()=>({message:'会话未核验'}));
+      return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a),...(a.id===id?{identity:mine}:{})}));
+    }
     case 'github':{
       hidePanel();
       const url='https://github.com/'+settings.repository;
@@ -140,7 +159,25 @@ async function actions(op,value){
       else repositoryTab=create(url);
       return;
     }
-    case 'account': {const a=profile(value);if(a.id!==id)spawnAccount(a.id);return;}
+    case 'account':{
+      const a=profile(value);
+      let info;
+      if(a.id===id)info=await identity.connect(true);
+      else{
+        if(!life(a))spawnAccount(a.id,true);
+        const end=Date.now()+15000;let cfg;
+        while(Date.now()<end){
+          try{cfg=read(path.join(a.dir,'connection.json'));await readIdentity(cfg,a.id);break;}
+          catch(error){cfg=null;if(error.message.includes('重启'))throw error;await new Promise(ok=>setTimeout(ok,300));}
+        }
+        if(!cfg)throw Error('未切换成功：账号窗口未就绪');
+        info=await readIdentity(cfg,a.id,true);
+      }
+      if(!info.verified)throw Error('未切换成功：'+info.message);
+      save(path.join(home,'active-profile.json'),{id:a.id});
+      if(a.id!==id)spawnAccount(a.id);
+      return;
+    }
     case 'add': {if(!value.account?.trim()||!value.password||value.password.length>300||!/^[a-zA-Z0-9._@-]{1,100}$/.test(value.account.trim()))throw Error('请填写有效账号和密码');
       if(profiles().some(x=>loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');
       const a=createProfile(value.name||value.account);saveLogin(a,value);if(value.enabled&&a.id!==id)spawnAccount(a.id,true);if(value.enabled&&a.id===id)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);broadcast();return a.id;}
@@ -164,28 +201,32 @@ async function actions(op,value){
       for(const a of selected)if(a.id!==id&&!life(a))spawnAccount(a.id,true);
       const sessions=[];
       for(const a of selected){const end=Date.now()+18000;let connected=false;
-        do{try{const cfg=read(path.join(a.dir,'connection.json'));const j=await call(cfg,'xutu_status',{});if(j.jobId){const r=await receipt(cfg,j.jobId);if(r.result?.bridge==='connected'){sessions.push(({already_logged_in:'已登录',logged_out:'网站未登录',manual_verification:'需验证',no_target:'未打开计划站'})[r.result.session]||'登录状态未知');connected=true;break;}}}catch{}
+        do{try{const cfg=read(path.join(a.dir,'connection.json'));const j=await call(cfg,'xutu_status',{});if(j.jobId){const r=await receipt(cfg,j.jobId);if(r.result?.bridge==='connected'){if(r.result.accountId!==a.id)throw Error('请重启账号窗口');sessions.push(r.result.verified?'已核验 · '+r.result.actor:r.result.message||'未核验');connected=true;break;}}}catch{}
           await new Promise(ok=>setTimeout(ok,300));}while(Date.now()<end);
         if(!connected)throw Error(a.name+' 未连通');}
       const {stdout}=await promisify(execFile)(path.join(root,'runtime/node.exe'),[path.join(here,'cli.mjs'),'connect',id],{windowsHide:true,encoding:'utf8'});
       const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({id:a.id,name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
     case 'tab':select(Number(value));return;
-    case 'newTab':create('about:blank');return;
+    case 'newTab':create(newTabPage);return;
     case 'navigate':{const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
     case 'refresh':views.get(current()).webContents.reload();return;
     case 'back':case 'forward':{const h=views.get(current()).webContents.navigationHistory;if(op==='back'&&h.canGoBack())h.goBack();if(op==='forward'&&h.canGoForward())h.goForward();return;}
     case 'closeTab':{const tab=Number(value)||active,v=views.get(tab);if(!v)return;
-      if(views.size===1)create('about:blank');
+      if(views.size===1)create(newTabPage);
       recentTabs.delete(tab);
       if(tab===active)select([...recentTabs].at(-1));
       views.delete(tab);v.webContents.close();broadcast();return;}
     case 'logs':return fs.existsSync(logs)?read(logs):[];
-    case 'dismissNotice':hidePanel();return;
-    case 'preferences': return {hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
+    case 'dismissNotice':if(staged)save(path.join(home,'last-update-notice.json'),{version:staged.version,next:Date.now()+10*60000});hidePanel();return;
+    case 'theme':if(!themes.some(t=>t.id===value))throw Error('配色无效');save(themePath,{theme:value});broadcast();return;
+    case 'preferences': return {themes,theme:selectedTheme().id,hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
     case 'hideSidebar': await terminal.local.set({hideSidebar:value===true});await Promise.all([...views.keys()].map(id=>syncSidebar(id).catch(()=>{})));return;
     case 'upgrade': {if(!staged||staged.version!==value)throw Error('更新尚未准备好');
       const file=await preparedFile(staged,path.join(home,'downloads'));if(!file){staged=null;throw Error('安装包已改变，请重新检查更新');}
-      await prepareRestart();spawn(file,['--update','--wait-pid',String(process.pid)],{detached:true,stdio:'ignore',windowsHide:true}).unref();setImmediate(()=>app.quit());return;}
+      await prepareRestart();
+      const child=spawn(file,['--update','--wait-pid',String(process.pid),'--restart'],{detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,MDY_BROWSER_HOME:home}});
+      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+      child.unref();setImmediate(()=>app.quit());return;}
     case 'rollback': {if(!fs.existsSync(path.join(home,'previous')))throw Error('没有可用的上一版本');
       const {response}=await (await import('electron')).dialog.showMessageBox(win,{type:'question',buttons:['取消','切回上一版'],defaultId:0,cancelId:0,message:'请先保存当前页面。关闭本窗口并切回上一个版本？'});
       if(response===1){await prepareRestart();spawn(path.join(home,'MDYPlan.exe'),['--rollback','--wait-pid',String(process.pid)],{detached:true,stdio:'ignore',windowsHide:true}).unref();setImmediate(()=>app.quit());}return;}
@@ -207,6 +248,8 @@ async function boot(){
   cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
   session.fromPartition('persist:plan').setPermissionRequestHandler((_wc,_perm,cb)=>cb(false));
   win=new BrowserWindow({width:1380,height:880,minWidth:740,minHeight:580,title:'MDY 计划站 · '+p.name,show:false,backgroundColor:'#f6f8f7',icon:path.join(dir,'plan.ico'),webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  win.setAppDetails({appId:'MDY.PlanBrowser',appIconPath:path.join(dir,'plan.ico'),appIconIndex:0,
+    relaunchCommand:'"'+path.join(home,'MDYPlan.exe')+'"',relaunchDisplayName:'MDY 计划站'});
   panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   panel.setBackgroundColor('#00000000');panel.setBorderRadius?.(13);panel.setVisible(false);
   panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));panel.webContents.on('will-navigate',e=>e.preventDefault());
@@ -214,20 +257,39 @@ async function boot(){
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
   win.webContents.on('before-input-event',keyboard);win.on('resize',layout);
   win.on('focus',()=>{broadcast();maybeNotify();});win.on('closed',()=>{if(panel&&!panel.webContents.isDestroyed())panel.webContents.close();for(const v of views.values())if(!v.webContents.isDestroyed())v.webContents.close();views.clear();app.quit();});
-  terminal=await attachTerminal(p,{url:cfg.url,token:cfg.bridgeToken,bridgeId:cfg.bridgeId,enabled:true},views,()=>active,select,create);
+  const partition=session.fromPartition('persist:plan');
+  async function authRequest(route,body){
+    const res=await partition.fetch(origin+route,{method:body?'POST':'GET',credentials:'include',cache:'no-store',redirect:'error',
+      headers:body?{'Content-Type':'application/json',Origin:origin}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(8000)});
+    if(!body&&res.status===401)return null;
+    if(!res.ok)throw Error(body?(res.status===401?'账号或密码错误':res.status===429?'登录尝试过多，请稍后重试':'登录失败或需本人验证'):'无法核验网站会话');
+    return res.json();
+  }
+  identity=profileIdentity(id,()=>storedLogin(p),authRequest,async()=>{
+    for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
+  });
+  terminal=await attachTerminal(p,{url:cfg.url,token:cfg.bridgeToken,bridgeId:cfg.bridgeId,enabled:true},views,()=>active,select,create,identity);
   ipcMain.handle('desk:action',(event,op,val)=>{if(![win.webContents,panel.webContents].includes(event.sender)||event.senderFrame!==event.sender.mainFrame||![localPage,localPage+'?panel=1'].includes(event.senderFrame.url))throw Error('未知面板');return actions(op,val);});
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
   const tabsFile=path.join(p.dir,'restart-tabs.json');
   if(fs.existsSync(tabsFile)){const restored=read(tabsFile);fs.rmSync(tabsFile);const ids=restored.urls.map(create);if(ids.length)select(ids[restored.index]||ids[0]);else create(start);}else create(start);
+  let failedSwitch='';
+  if(loginInfo(p).enabled){
+    try{const result=await identity.connect(false);if(!result.verified)failedSwitch=result.message;}
+    catch(error){failedSwitch=error.message;}
+    if(failedSwitch)log('未切换成功：'+failedSwitch);
+  }
   writeLife();log(hidden?'后台账号已启动':'浏览器已启动');
-  if(!qa&&!hidden)win.show();
+  if(!qa&&!hidden){win.show();if(failedSwitch)openPanel('accounts');}
   if(process.argv.includes('--launch-group')){launchEnabled();const re=process.argv.find(a=>a.startsWith('--restore='));if(re)for(const rid of re.slice(10).split(',').filter(Boolean))if(rid!==id&&!life(profile(rid)))spawnAccount(rid,true);}
   timers.push(setInterval(()=>{const stop=fs.existsSync(retired())?read(retired()):null;if(stop?.pid===process.pid){if(stop.restart)saveTabs();app.quit();}else if(hidden&&owner&&!alive(owner))app.quit();},500));
   if(!hidden){updates();syncPreferences(github).catch(()=>{});}
-  timers.push(setInterval(()=>{if(!hidden)syncPreferences(github).catch(()=>{});},30000));timers.push(setInterval(()=>{if(!hidden)updates();},30*60*1000));
+  timers.push(setInterval(()=>{if(!hidden)syncPreferences(github).catch(()=>{});},30000));timers.push(setInterval(()=>{if(!hidden)updates();},5*60*1000));
+  fs.watchFile(themePath,{interval:700,persistent:false},broadcast);
+  timers.push(setInterval(maybeNotify,5000));
   if(qa){const qaFile=path.join(p.dir,'qa-ui.json');
-    const evaluate=async()=>{const result=await win.webContents.executeJavaScript('({width:document.getElementById("rail").getBoundingClientRect().width,address:!!document.getElementById("address"),tabs:!!document.getElementById("tabs"),controls:[...document.querySelectorAll("[data-op]")].map(b=>b.dataset.op)})');save(qaFile,{...result,visible:win.isVisible(),embedded:views.size,native:true});};await evaluate();
+    const evaluate=async()=>{const result=await win.webContents.executeJavaScript('({width:document.getElementById("rail").getBoundingClientRect().width,address:!!document.getElementById("address"),tabs:!!document.getElementById("tabs"),controls:[...document.querySelectorAll("[data-op]")].map(b=>b.dataset.op)})');save(qaFile,{...result,pid:process.pid,version:settings.version,visible:win.isVisible(),embedded:views.size,native:true});};await evaluate();
     timers.push(setInterval(()=>{if(fs.existsSync(path.join(p.dir,'qa-close')))app.quit();},250));}
 }
-app.on('will-quit',()=>{if(didQuit)return;didQuit=true;if(life(p)?.pid===process.pid)fs.rmSync(path.join(p.dir,'window.json'),{force:true});timers.forEach(clearInterval);relay?.close();const lock=path.join(p.dir,'session.lock');if(fs.existsSync(lock)&&fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock);});
+app.on('will-quit',()=>{if(didQuit)return;didQuit=true;fs.unwatchFile(themePath,broadcast);if(life(p)?.pid===process.pid)fs.rmSync(path.join(p.dir,'window.json'),{force:true});timers.forEach(clearInterval);relay?.close();const lock=path.join(p.dir,'session.lock');if(fs.existsSync(lock)&&fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock);});
 boot().catch(e=>{save(path.join(p.dir,'last-error.json'),{error:e.message});app.exit(1);});

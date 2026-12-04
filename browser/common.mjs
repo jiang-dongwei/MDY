@@ -64,3 +64,12 @@ export async function receipt(cfg,id,ms=25000) {
   } while(Date.now()<until);
   throw Error('未收到最终回执，请查询原 jobId '+id);
 }
+
+export async function readIdentity(cfg,id,login=false){
+  const {jobId}=await call(cfg,login?'xutu_login':'xutu_status',{});
+  if(!jobId)throw Error('账号窗口未连通');
+  const {result}=await receipt(cfg,jobId);
+  if(result?.accountId!==id||typeof result.verified!=='boolean')throw Error('请重启账号窗口以核验身份');
+  if(result.verified&&(!result.expectedUsername||result.username!==result.expectedUsername||!result.actor))throw Error('服务器身份不符');
+  return result;
+}

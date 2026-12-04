@@ -13,10 +13,14 @@ async function listAccounts(){
     const row=el('div'), identity=el('span',name);
     row.className='account-row';identity.className='identity';identity.title=name;
     row.append(identity);
-    if(current){
+    if(current&&account.identity?.verified){
       const badge=el('span','当前');badge.className='current-account';row.append(badge);
     }else{
-      row.append(actionButton('切换',async()=>{await api('account',account.id);await api('dismiss');}));
+      row.append(actionButton(current?'核验并切换':'切换',async()=>{await api('account',account.id);await api('dismiss');}));
+    }
+    if(current&&!account.identity?.verified){
+      const detail=el('small',account.identity?.message||'会话未核验');
+      detail.className='unverified-account';identity.append(detail);
     }
     const edit=actionButton('编辑',()=>{selected=account;return show('edit');});
     edit.setAttribute('aria-label','编辑 '+name);

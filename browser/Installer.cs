@@ -11,8 +11,12 @@ internal static class Installer {
     static extern bool CreateHardLink(string dest,string source,IntPtr unused);
     static void ShareRuntime(string source,string dest){
         Directory.CreateDirectory(dest);
-        foreach(var sub in Directory.GetDirectories(source))ShareRuntime(sub,Path.Combine(dest,Path.GetFileName(sub)));
+        foreach(var sub in Directory.GetDirectories(source)){
+            if(sub.EndsWith(@"\engine\resources\app",StringComparison.OrdinalIgnoreCase))continue;
+            ShareRuntime(sub,Path.Combine(dest,Path.GetFileName(sub)));
+        }
         foreach(var file in Directory.GetFiles(source)){
+            if(file.EndsWith(@"\engine\resources\default_app.asar",StringComparison.OrdinalIgnoreCase))continue;
             var target=Path.Combine(dest,Path.GetFileName(file));
             if(!CreateHardLink(target,file,IntPtr.Zero))File.Copy(file,target);
         }
@@ -39,6 +43,7 @@ internal static class Installer {
     [STAThread] static int Main(string[] args) {
         bool test=Array.IndexOf(args,"--test-install")>=0;
         if(test && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("MDY_BROWSER_HOME")))return 2;
+        bool restart=Array.IndexOf(args,"--restart")>=0 || (!test && Array.IndexOf(args,"--update")>=0 && Array.IndexOf(args,"--wait-pid")>=0);
         bool prepare=Array.IndexOf(args,"--prepare-only")>=0;
         bool activeSession=false;
         bool update=Array.IndexOf(args,"--update")>=0;
@@ -56,7 +61,7 @@ internal static class Installer {
                 if(File.Exists(pointer)){
                     var installed=Paths.Current("current");
                     if(Version.Parse(installed)>=Version.Parse(version) && File.Exists(Path.Combine(Paths.VersionDir(installed),"ready")) && File.Exists(Path.Combine(Paths.Root,"MDYPlan.exe"))){
-                        if(!test&&!update&&!prepare)Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));
+                        if(restart||(!test&&!update&&!prepare))Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));
                         return 0;
                     }
                 }
@@ -108,7 +113,7 @@ internal static class Installer {
                 configure.EnvironmentVariables["MDY_BROWSER_HOME"]=Paths.Root;
                 using(var child=Process.Start(configure)){child.WaitForExit(35000);}
             }
-            if(!test&&!activeSession)Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));return 0;
+            if(restart||(!test&&!activeSession))Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));return 0;
         }catch(Exception e){if(test||prepare)Console.Error.WriteLine(e.ToString());else MessageBox.Show(e.Message,"安装未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}finally{if(progress!=null)progress.Dispose();}
     }
 }

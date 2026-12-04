@@ -49,7 +49,7 @@ test('批量预览逐条收回执，跳过送审；中断后保留未处理编�
     const res=await batch(cfg,{previewJobIds:['a','b','missing','c'],approval:'确认这次预览'});
     assert.deepEqual(res.results.map(x=>x.status),['success','skipped','interrupted']);
     assert.deepEqual(res.unprocessed,['c']);
-  }finally{clearInterval(timer);await new Promise(resolve=>server.close(resolve));}
+  }finally{clearInterval(timer);while(activity)await new Promise(resolve=>setTimeout(resolve,5));await new Promise(resolve=>server.close(resolve));}
 });
 
 test('写入回执区分申请、已生效以及结果未知',async()=>{
