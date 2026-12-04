@@ -34,14 +34,35 @@ export function choose(releases,current) {
   return best;
 }
 export async function checkUpdates(current=settings.version,fetcher=fetch) {
-  let best=null;
-  for(let page=1;;page++){
-    const res=await fetcher('https://api.github.com/repos/'+repo+'/releases?per_page=100&page='+page,{headers:{Accept:'application/vnd.github+json','User-Agent':'MDY-Plan-Browser'},signal:AbortSignal.timeout(15000),redirect:'error'});
+  const base='https://api.github.com/repos/'+repo+'/releases';
+  async function readRelease(url){
+    const res=await fetcher(url,{headers:{Accept:'application/vnd.github+json','User-Agent':'MDY-Plan-Browser'},cache:'no-store',signal:AbortSignal.timeout(15000),redirect:'error'});
     if(!res.ok)throw Error('更新检查失败（GitHub '+res.status+'）');
-    const rows=await res.json();
-    if(!Array.isArray(rows))throw Error('更新源响应无效');
-    const found=choose(rows,best?.version||current); if(found)best=found;
-    if(rows.length<100)return best;
+    return res.json();
+  }
+  const results=await Promise.allSettled([
+    readRelease(base+'/latest').then(row=>choose([row],current)),
+    scanPages(),
+    readRelease('https://raw.githubusercontent.com/'+repo+'/main/browser/distribution/release.json').then(row=>{
+      if(!choose([row],'0.0.0'))throw Error('更新清单无效');
+      return choose([row],current);
+    })
+  ]);
+  const updates=results.filter(r=>r.status==='fulfilled'&&r.value).map(r=>r.value);
+  if(updates.length)return updates.reduce((a,b)=>newer(b.version,a.version)>0?b:a);
+  if(results[2].status==='fulfilled')return null;
+  const failed=results.find(r=>r.status==='rejected');
+  if(failed)throw failed.reason;
+  return null;
+
+  async function scanPages(){
+    let best=null;
+    for(let page=1;;page++){
+      const rows=await readRelease(base+'?per_page=100&page='+page);
+      if(!Array.isArray(rows))throw Error('更新源响应无效');
+      const found=choose(rows,best?.version||current); if(found)best=found;
+      if(rows.length<100)return best;
+    }
   }
 }
 export async function download(release,folder,fetcher=fetch) {

@@ -23,3 +23,4 @@ Windows x64 完整安装包内置 Chromium 和 Node。首次安装会生成固�
 ## 构建
 
 在 Windows 运行 python browser/build.py --terminal <终端便携包目录>。需要 Python 3.11+ 和 .NET Framework 4.8。可通过 --engine <官方 Electron 压缩包> 使用本地引擎缓存。
+发布完成并核对安装包摘要后，通过 GitHub Releases API 获取正式版的 tag_name、body 和 assets，保存到 main 的 browser/distribution/release.json。客户端同时核对该清单及两个发布接口，按最高兼容正式版本更新。

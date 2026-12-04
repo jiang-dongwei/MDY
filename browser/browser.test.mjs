@@ -16,7 +16,9 @@ test('浏览器使用同一仓库的独立正式发布，跨页、数字版本�
   assert.equal(choose(items,'1.0.0').version,'1.0.1');assert.ok(newer('1.10.0','1.9.9')>0);
   assert.equal(choose(items,'2.0.0'),null);
   const responses=[Array(100).fill({tag_name:'v5.4.0'}),[release('2.0.0')]];
-  assert.equal((await checkUpdates('1.0.0',async()=>Response.json(responses.shift()))).version,'2.0.0');
+  assert.equal((await checkUpdates('1.0.0',async url=>Response.json(url.endsWith('/latest')?release('1.1.0'):url.endsWith('release.json')?release('1.0.0'):responses.shift()))).version,'2.0.0');
+  assert.equal((await checkUpdates('0.9.7',async url=>Response.json(url.endsWith('/latest')?release('0.9.8'):[release('0.9.7')]))).version,'0.9.8');
+  assert.equal((await checkUpdates('0.9.7',async url=>url.endsWith('release.json')?Response.json(release('0.9.9')):new Response('',{status:403}))).version,'0.9.9');
   await assert.rejects(checkUpdates('1.0.0',async()=>new Response('',{status:403})),/403/);
 });
 test('安装包的大小、发布位置和 SHA-256 同时匹配',async()=>{
