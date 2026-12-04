@@ -40,7 +40,7 @@ nav>button, form>button { min-width: 31px; height: 30px; }
 #downloadsKey { min-width: 48px; font-size: 12px; position: relative; }
 #downloadsKey[aria-expanded=true] { background: var(--pressed); color: var(--strong); }
 #downloadsKey.download-active::after { content: ''; position: absolute; inset: 3px 3px auto auto; background: var(--accent); width: 6px; height: 6px; border-radius: 50%; }
-#rail { position: fixed; right: 0; top: calc(var(--caption-height,30px) + var(--toolbar-height,82px)); bottom: 0; width: 52px; background: var(--tint); border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
+#rail { position: fixed; right: 0; top: calc(var(--caption-height,30px) + var(--toolbar-height,82px)); bottom: 0; width: 52px; background: var(--tint); border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; overflow: auto; scrollbar-width: thin; }
 .spacer { flex: 1; }
 #rail button { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 42px; min-height: 46px; color: var(--accent); font-size: 11px; }
 #rail span { font: 18px/24px "Segoe MDL2 Assets"; }
@@ -95,6 +95,8 @@ output:empty, .session-result:empty { display: none; }
 #drawer button.primary:focus-visible { outline-color: white; outline-offset: -4px; }
 
 #copyStatus { margin: 0 0 0 8px; color: var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.feedback-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 8px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 
 .guide-topics { display: grid; grid-template-columns: repeat(4,1fr); gap: 3px; position: sticky; top: 0; background: var(--surface); }
 .guide-topics button { padding: 5px 2px; text-align: center; }

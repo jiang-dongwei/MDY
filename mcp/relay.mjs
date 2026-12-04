@@ -23,7 +23,7 @@ export const tools=[
   {name:'xutu_login',description:'在自动选中的MDY 计划站页使用浏览器已保存的账号登录。无参数，随后用 xutu_result 核实会话。',inputSchema:object({})},
   {name:'xutu_read',description:'无参读取当前计划摘要；传 planId（稳定 ID）读取计划分支、归属和当前权限。可传 tabId 指定标签页，或 command 执行完整 xutu.command/v1。按 jobId 取结果。',inputSchema:object({planId:{type:'string',minLength:1},tabId:{type:'integer',minimum:1},command:{type:'object'}})},{name:'xutu_preview',description:'预览一次写入，展示完整变更给用户；不会保存网站。',inputSchema:{...object({command:{type:'object'}}),required:['command']}},{name:'xutu_execute',description:'仅在用户明确同意已展示的预览后调用。approval必须是用户本次同意原文，不能编造。',inputSchema:{...object({previewJobId:{type:'string'},approval:{type:'string'}}),required:['previewJobId','approval']}},{name:'xutu_result',description:'获取任务状态。大回执可用 path 选字段、limit 分页，按 nextOffset 继续。dispatched/unknown 时不要重放写入。',inputSchema:{...object({jobId:{type:'string'},path:{type:'array',items:{type:'string'},description:'Relative to result; array indexes are strings.'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:16000}}),required:['jobId']}}];
 
-export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now(),pairingNonceTtlMs=120000,checkRelease}){
+export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now(),pairingNonceTtlMs=120000,checkRelease,onExecuteCompleted}){
  if(!clientToken||!bridgeToken||clientToken.length<32||bridgeToken.length<32||clientToken===bridgeToken)throw Error('需要两枚不同的至少32字符密钥');
  const jobs=new Map();let lastBridge=null,activeBridge=null,leaseAt=null,bridgeProtocol=null,extensionVersion=null;
  const another=peer=>activeBridge&&activeBridge!==peer&&now()-leaseAt<90000;
@@ -83,7 +83,13 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
    if(req.url==='/bridge/result'){
     const j=jobs.get(body.id);if(!j||j.bridgeId!==activeBridge)return json(409,{error:'JOB_STATE'});
     if(j.status==='completed')return json(200,{ok:true});
-    if(j.status!=='dispatched')return json(409,{error:'JOB_STATE'});j.status='completed';j.result=j.kind==='status'&&body.result?.extensionVersion?{...body.result,relayVersion:VERSION,bridge:'connected'}:body.result;return json(200,{ok:true});
+    if(j.status!=='dispatched')return json(409,{error:'JOB_STATE'});j.status='completed';j.result=j.kind==='status'&&body.result?.extensionVersion?{...body.result,relayVersion:VERSION,bridge:'connected'}:body.result;
+    if(onExecuteCompleted&&j.kind==='execute'){
+     const preview=jobs.get(j.previewJobId);
+     // Feedback must never delay or change the operation's own receipt.
+     Promise.resolve().then(()=>onExecuteCompleted(j,preview)).catch(()=>{});
+    }
+    return json(200,{ok:true});
    }
    if(req.url!=='/mcp')return json(404,{error:'NOT_FOUND'});
    if(body.jsonrpc!=='2.0'||typeof body.method!=='string'||Array.isArray(body))return json(400,{error:'INVALID_REQUEST'});

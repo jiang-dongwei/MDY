@@ -6,13 +6,14 @@ import {domains,domainRequest,object,text} from './domains.mjs';
 import {multi,multiTool} from './multi.mjs';
 import {confirmation,workflowTool,workflow} from './workflow.mjs';
 import {preferenceTool,preferences,publicPrefs} from './preferences.mjs';
+import {feedbackTool,feedbackRequest} from './feedback.mjs';
 const scoped={accountId:text};
 const tools=[
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
   {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
   {name:'mdy_receipt',description:'按原账号与 jobId 读取回执；queued/dispatched 仍可查询，不重发。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
-  ...domains,multiTool,workflowTool,preferenceTool
+  ...domains,multiTool,workflowTool,preferenceTool,feedbackTool
 ];
 export function access(p){
   const file=p?path.join(p.dir,'access.json'):path.join(home,'workspace-access.json');
@@ -26,6 +27,7 @@ export async function dispatch(p,name,args){
     return read(path.join(profile(id).dir,'connection.json'));
   };
   if(name==='mdy_preferences')return preferences(args);
+  if(name==='mdy_feedback')return feedbackRequest('mcp:'+(p?.id||'workspace'),args);
   if(name==='mdy_workflow')return workflow(args.topic);
   async function check(cfg,selected,deadline){
     const info=await readIdentity(cfg,selected,false,deadline);
