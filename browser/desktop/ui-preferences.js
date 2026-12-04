@@ -6,7 +6,7 @@ cards.set('preferences',async()=>{
   editor.rows=4;editor.maxLength=4000;editor.placeholder='例如：先处理逾期，同一负责人的事项一起汇总。';
   editor.value=preferenceDraft.text;editor.oninput=()=>{preferenceDraft.text=editor.value;};
   label.append(editor);$('body').append(label);
-  note('保存后将以上全文同步至公开 GitHub Issue：mkiekuum/mdy-terminal。仅填写可公开的通用习惯。');
+  note('保存后将以上全文同步至公开 GitHub Issue：'+new URL(saved.destination).pathname.split('/').slice(1,3).join('/')+'。仅填写可公开的通用习惯。');
   const refresh=async()=>{if(section==='preferences')await show('preferences');};
   button('保存并同步',async()=>{const snapshot={...preferenceDraft};const next=await api('prefsSave',snapshot);
     if(preferenceDraft.text===snapshot.text)preferenceDraft=null;else preferenceDraft.revision=next.revision;

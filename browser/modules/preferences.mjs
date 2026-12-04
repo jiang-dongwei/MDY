@@ -3,12 +3,17 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {home,read,save,settings} from '../common.mjs';
 import {object,text} from './domains.mjs';
-const file=path.join(home,'preferences.json'),lock=file+'.lock';
+const legacyFile=path.join(home,'preferences.json');
+const file=path.join(home,'preferences',...settings.repository.split('/'),'state.json'),lock=file+'.lock';
 const destination='https://github.com/'+settings.repository+'/issues';
 export const preferenceTool={name:'mdy_preferences',description:'读取本机偏好或提出完整的新文本。展示拟公开到 GitHub Issues 的准确全文后才可用本轮用户的回答确认。',inputSchema:object({action:{enum:['read','propose','confirm']},text:{type:'string',maxLength:4000},revision:{type:'integer',minimum:0},proposalId:text,approval:text},['action'])};
-function state(){return fs.existsSync(file)?read(file):{text:'',revision:0};}
+function state(){
+  if(fs.existsSync(file))return read(file);
+  const text=fs.existsSync(legacyFile)?read(legacyFile).text:'';
+  return {text:text||'',revision:0,sync:text?'待确认新仓库':'尚未同步'};
+}
 async function modify(fn){
-  fs.mkdirSync(home,{recursive:true});let fd;
+  fs.mkdirSync(path.dirname(file),{recursive:true});let fd;
   for(let i=0;i<30;i++){try{fd=fs.openSync(lock,'wx');break;}catch(e){if(e.code!=='EEXIST')throw e;try{if(Date.now()-fs.statSync(lock).mtimeMs>60000)fs.unlinkSync(lock);}catch{}await new Promise(ok=>setTimeout(ok,50));}}
   if(fd===undefined)throw Error('偏好正由其他窗口保存，请重试');
   try{const s=state();const result=fn(s);save(file,s);return result;}finally{fs.closeSync(fd);fs.rmSync(lock,{force:true});}

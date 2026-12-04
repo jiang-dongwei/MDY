@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
@@ -10,12 +10,16 @@ const {preferences,publicPrefs,syncPreferences}=await import('./modules/preferen
 test.after(()=>rmSync(fixture,{recursive:true,force:true}));
 
 test('public feedback requires current exact proposal and retries without duplicate issues',async()=>{
+  writeFileSync(path.join(fixture,'preferences.json'),JSON.stringify({text:'旧偏好',key:'legacy',revision:4,sync:'等待同步',issue:5}));
+  assert.equal(publicPrefs().text,'旧偏好');
+  assert.equal(publicPrefs().status,'待确认新仓库');
+  await syncPreferences(()=>assert.fail('旧仓库的授权不能用于新仓库'));
   let issue=null,created=0;
   const github=async(method,route,data)=>{
     if(route==='/user')return {login:'fixture'};
     if(method==='GET')return issue?[issue]:[];
     if(method==='POST'){created++;issue={number:17,body:data.body};throw Error('response lost');}
-    assert.equal(route,'/repos/mkiekuum/mdy-terminal/issues/17');
+    assert.equal(route,'/repos/jiang-dongwei/MDY/issues/17');
     issue={number:17,body:data.body};return issue;
   };
   const propose=text=>preferences({action:'propose',revision:publicPrefs().revision,text});

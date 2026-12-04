@@ -1,11 +1,9 @@
-# MDY Terminal v5.4.0
+# MDY 计划站浏览器
 
-**5.4.0 安装**：浏览器加载 chrome.zip。MCP 从 [Releases](https://github.com/mkiekuum/mdy-terminal/releases/latest) 另选与 Windows 处理器匹配的便携包，内置 Node.js。详见[本机启动、端口与配对](mcp/README.md)。
+Windows x64 专用浏览器，内置 Chromium、计划站终端和 MCP。首次安装请选择发布页中的 **MDY-Plan-Browser** 完整安装包。[下载最新版本](https://github.com/jiang-dongwei/MDY/releases/latest)
 
-打开 MDY 计划，点「MCP修改计划」，在聊天中说明需求。AI 会核对本次目标、预览修改并在确认后执行。终端会自动识别当前 MDY 页。有多个候选时，切到要处理的计划即可。
+1. 打开计划站，用自己的账号登录。
+2. 点击右栏「连接」。只有一个账号时自动检测，多个账号时选择本次要使用的账号。
+3. 在 AI 客户端使用 `mdy-workspace`。需要手动配置的客户端可从「连接」复制配置。后续升级沿用同一入口。
 
-在设置中可保存MDY 账号并启用自动登录。首页适配窄窗口与深色模式，可复制本账号全部保留的历史记录，由 AI 预览并恢复指定阶段。页面导出支持复制 DOM 和下载 HTML。检测到新版时，顶部显示更新建议。
-
-可选本机 MCP 让 AI 检查连接、登录、读取当前计划、预览变更、执行已确认的操作并查询结果。扩展与服务端应使用同一版本。连接成功的升级用户可复用原配对；首次或修复配对使用「MCP修改计划」，无需导入文件。独立建图用首页「MCP新建计划」，不用打开已有计划。
-
-[正式下载](https://github.com/mkiekuum/mdy-terminal/releases/latest) · [安装](docs/WINDOWS_INSTALL.md) · [使用说明](docs/AI_QUICK_START.md) · [本机 MCP](mcp/README.md) · [版本说明](docs/RELEASE_NOTES.md) · [图纸兼容性](docs/FLOW_COMPATIBILITY.md)
+「偏好」支持编辑通用习惯。保存时会向本仓库的公开 Issue 同步所显示的文字。浏览器会在后台检查和准备新版，更新就绪后可以一键重启。[功能和构建说明](browser/README.md)

@@ -70,7 +70,7 @@ with component.open("rb") as f:
     sha = hashlib.file_digest(f, "sha256").hexdigest()
 release = {"tag_name": tag, "body": "后台更新测试 · 验证当前 Windows 安装包", "assets": [{
     "name": component.name, "size": component.stat().st_size, "digest": "sha256:" + sha,
-    "browser_download_url": "https://github.com/mkiekuum/mdy-terminal/releases/download/" + tag + "/" + component.name}]}
+    "browser_download_url": "https://github.com/jiang-dongwei/MDY/releases/download/" + tag + "/" + component.name}]}
 # Only the disposable previous-version fixture intercepts GitHub transport and suppresses relaunch.
 main_file = old_dir / "browser/desktop/main.mjs"
 source = main_file.read_text(encoding="utf-8")

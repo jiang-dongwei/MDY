@@ -3,8 +3,8 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {open,seal} from './vault.mjs';
-import {home,read,save} from '../common.mjs';
-const file=path.join(home,'feedback-auth.json');
+import {home,read,save,settings} from '../common.mjs';
+const file=path.join(home,'preferences',...settings.repository.split('/'),'auth.json');
 export function setToken(token){
   if(typeof token!=='string'||!token.trim())throw Error('请填写 GitHub 访问令牌，Windows 凭据保护须可用');
   save(file,{sealed:seal(token.trim())});
