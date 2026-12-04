@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('desk',{
   onHidden:fn=>ipcRenderer.on('desk:hidden',()=>fn()),
   onNotice:fn=>ipcRenderer.on('desk:notice',(_e,value)=>fn(value)),
   onAddress:fn=>ipcRenderer.on('desk:address',()=>fn()),
+  onDownloads:fn=>ipcRenderer.on('desk:downloads',(_e,rows)=>fn(rows)),
   onState:fn=>ipcRenderer.on('desk:state',(_event,state)=>fn(state))
 });

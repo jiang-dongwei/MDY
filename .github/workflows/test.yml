@@ -15,4 +15,5 @@ jobs:
           version: 11.25.0
       - run: pnpm install --frozen-lockfile
       - run: node --test tests/*.test.js
+      - run: node --test browser/*.test.mjs
       - run: node tools/build.mjs

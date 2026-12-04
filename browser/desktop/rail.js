@@ -30,7 +30,7 @@ if(panelMode){
   new ResizeObserver(()=>api('resizePanel',Math.ceil($('drawer').getBoundingClientRect().height)+2)).observe($('drawer'));
   document.addEventListener('keydown',e=>{if(e.key==='Escape')api('dismiss');});
 }else{
-  document.addEventListener('pointerdown',e=>{if(!e.target.closest('[data-op]'))api('dismiss');});
+  document.addEventListener('pointerdown',e=>{if(!e.target.closest('[data-op],#downloadsKey'))api('dismiss');});
 }
 window.desk.onAddress(locationFocus);
 window.desk.onState(draw);api('state').then(draw).catch(e=>status(e.message));

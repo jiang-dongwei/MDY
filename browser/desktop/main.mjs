@@ -1,4 +1,4 @@
-import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard} from 'electron';
+import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -15,6 +15,7 @@ import {profileIdentity} from './identity.mjs';
 import {readIdentity} from '../common.mjs';
 import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
 import {attachTerminal} from './host.mjs';
+import {attachDownloads} from './downloads.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
@@ -54,6 +55,7 @@ app.setAppUserModelId('MDY.PlanBrowser');app.setName('MDY 计划站');Menu.setAp
 let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
+let webDownloads;
 const captionHeight=30;
 const toolbarHeight=82;
 const contentTop=captionHeight+toolbarHeight;
@@ -114,6 +116,9 @@ function current(){if(!active)throw Error('请先打开计划站');return active
 function keyboard(event,input){
   if(input.type!=='keyDown')return;
   const key=input.key.toLowerCase();
+  if(input.control&&!input.alt&&!input.shift&&key==='j'){
+    event.preventDefault();openPanel('downloads');return;
+  }
   if(input.control&&['l','t','w','r','tab'].includes(key)){
     event.preventDefault();
     if(key==='l'){win.webContents.focus();win.webContents.send('desk:address');}
@@ -182,6 +187,9 @@ async function actions(op,value){
     case 'panel': if(value===panelKey&&drawer)hidePanel();else openPanel(value);return;
     case 'dismiss':hidePanel();return;
     case 'resizePanel':panelHeight=Math.max(92,Math.min(410,Number(value)||178));positionPanel();return;
+    case 'downloads':return webDownloads.list();
+    case 'cancelDownload':return webDownloads.cancel(value);
+    case 'revealDownload':return webDownloads.reveal(value);
     case 'updates': await updates();return model();
     case 'accounts':{
       const mine=await identity.inspect().catch(()=>({message:'会话未核验'}));
@@ -334,6 +342,16 @@ async function boot(){
   win.webContents.on('before-input-event',keyboard);win.on('resize',layout);
   win.on('focus',()=>{broadcast();maybeNotify();});win.on('closed',()=>{if(panel&&!panel.webContents.isDestroyed())panel.webContents.close();for(const v of views.values())if(!v.webContents.isDestroyed())v.webContents.close();views.clear();app.quit();});
   const partition=session.fromPartition('persist:plan');
+  webDownloads=attachDownloads(partition,{
+    owner:win,
+    accept:wc=>!!wc&&!wc.isDestroyed()&&views.get(wc.id)?.webContents===wc&&win.isVisible()&&!win.isMinimized(),
+    send:rows=>{
+      if(win.isDestroyed())return;
+      for(const wc of [win.webContents,panel.webContents])if(!wc.isDestroyed())wc.send('desk:downloads',rows);
+    },
+    reveal:file=>shell.showItemInFolder(file)
+  });
+  win.once('closed',()=>webDownloads.dispose());
   async function authRequest(route,body){
     const res=await partition.fetch(origin+route,{method:body?'POST':'GET',credentials:'include',cache:'no-store',redirect:'error',
       headers:body?{'Content-Type':'application/json',Origin:origin}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(8000)});

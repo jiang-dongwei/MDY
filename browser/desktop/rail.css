@@ -37,6 +37,9 @@ nav>button, form>button { min-width: 31px; height: 30px; }
 #address { flex: 1; min-width: 0; height: 30px; padding: 0 13px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); }
 #address:focus { border-color: var(--accent); }
 #go { font-size: 12px; }
+#downloadsKey { min-width: 48px; font-size: 12px; position: relative; }
+#downloadsKey[aria-expanded=true] { background: var(--pressed); color: var(--strong); }
+#downloadsKey.download-active::after { content: ''; position: absolute; inset: 3px 3px auto auto; background: var(--accent); width: 6px; height: 6px; border-radius: 50%; }
 #rail { position: fixed; right: 0; top: calc(var(--caption-height,30px) + var(--toolbar-height,82px)); bottom: 0; width: 52px; background: var(--tint); border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
 .spacer { flex: 1; }
 #rail button { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 42px; min-height: 46px; color: var(--accent); font-size: 11px; }
@@ -101,3 +104,10 @@ output:empty, .session-result:empty { display: none; }
 .guide-phrase div { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .guide-phrase strong { font-size: 12px; }
 .guide-phrase button { padding: 3px 8px; color: var(--accent); background: var(--surface); }
+
+.download-list { min-width: 0; display: grid; gap: 6px; }
+.download-row { min-width: 0; display: grid; gap: 4px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
+.download-row strong { font-size: 13px; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.download-row progress { width: 100%; height: 10px; }
+.download-row button { justify-self: start; padding: 4px 8px; }
+.download-path { unicode-bidi: plaintext; user-select: text; }
