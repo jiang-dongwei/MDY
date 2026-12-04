@@ -118,6 +118,13 @@ probe = r"""
     for(let i=0;i<100&&life(enabledTest);i++)await new Promise(ok=>setTimeout(ok,100));
 
     const originalTab=active;
+    await actions('guide');
+    const manual=views.get(active).webContents;
+    if(!manual.getURL()||manual.isLoading())await new Promise(ok=>manual.once('did-finish-load',ok));
+    if(!await manual.executeJavaScript('document.querySelectorAll(".steps li").length===3 && [...document.images].length===3 && [...document.images].every(img=>img.naturalWidth>0) && !window.desk'))throw Error('Bundled guide failed to render');
+    if(model().tabs.find(t=>t.id===active).url!=='mdy://guide/')throw Error('Wrong guide address');
+    await actions('guide');if(active!==manual.id)throw Error('Duplicate guide tab');
+    await actions('closeTab',manual.id);if(active!==originalTab)throw Error('Guide lost work tab');
     await actions('github');const repoTab=active;
     const repoContents=views.get(repoTab).webContents;
     if(!repoContents.getURL())await new Promise(ok=>{repoContents.once('did-navigate',ok);repoContents.once('did-fail-load',ok);});

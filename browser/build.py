@@ -70,6 +70,8 @@ def build(args):
             for f in sorted((HERE/'modules').glob('*.mjs')): z.write(f,'browser/modules/'+f.name)
             for f in (HERE/'desktop').iterdir():
                 if f.is_file(): z.write(f,'browser/desktop/'+f.name)
+            for f in sorted((HERE/'desktop/guide').iterdir()):
+                if f.suffix in {'.html','.css','.png'}: z.write(f,'browser/desktop/guide/'+f.name)
             z.write(HERE/'plan.ico','browser/desktop/plan.ico')
             z.writestr('engine/resources/app/package.json',json.dumps({'name':'mdy-plan-browser','productName':'MDY 计划站','version':version,'main':'main.cjs'},ensure_ascii=False))
             z.write(HERE/'engine-entry.cjs','engine/resources/app/main.cjs')

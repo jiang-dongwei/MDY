@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>使用教程 · MDY 计划站</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body><main>
+<header><h1>30 秒上手</h1><p>在计划站选账号，在 Codex 对话里交代工作。</p></header>
+<ol class="steps">
+<li><h2>选账号</h2><p>点右侧<b>账号</b>。首次点「添加账号」并保存；切换后，认准账号旁的<b>当前</b>。</p><img src="accounts.png" width="292" height="211" alt="账号列表：demo_a 标着当前，demo_b 旁可点切换，底部可添加账号。"></li>
+<li><h2>连接 AI</h2><p>点右侧<b>连接</b>。单账号直接点「连接」，多账号先勾选。保持浏览器打开。</p><img src="connect.png" width="292" height="254" alt="连接面板：勾选要使用的账号，再点绿色的连接按钮。"></li>
+<li><h2>打开 Codex 新对话</h2><p>首次连接后，<b>新开一个对话</b>，发下面这句。核对 AI 返回的登录人，再继续。</p>
+<blockquote>用计划站连接查一下实际登录人，再列出这个账号的逾期任务和预计完成日。</blockquote>
+<h3>要改数据时</h3>
+<p class="example">“把 TSK-XXXX 的预计完成日改到 12 月 12 日，先给我看改前和改后。”</p>
+<p class="confirm">核对账号、编号和日期。AI 本轮列出「1＝提交」时，回复 <kbd>1</kbd>，再让它回读日期和待办。</p>
+</li></ol>
+<details><summary>首次连接没成功？</summary><div class="help"><p><b>AI 找不到计划站工具</b>　回到「连接」，点「复制 AI 连接配置」。把配置粘给本机 Codex，说“请配置这个 MCP”。配置好后新开对话，再试上面的指令。</p><p><b>登录人不对</b>　点「账号」→「核验并切换」，或在目标账号旁点「切换」。出现验证提示时，在计划站完成验证，再连接。</p></div></details>
+<details><summary>其他侧栏功能</summary><div class="more"><dl>
+<dt>更新</dt><dd>点「检查更新」。新版准备好后点「立即重启」，重开后到这里看当前版本。</dd>
+<dt>偏好</dt><dd>保存自己的工作习惯。勾选同步后，偏好会发到公开的 GitHub Issue。</dd>
+<dt>设置</dt><dd>换浏览器配色、隐藏旧计划栏、查看日志。</dd>
+<dt>GitHub</dt><dd>打开项目仓库，查看版本说明。</dd>
+</dl><img src="updates.png" width="292" alt="新版准备好后的更新面板，包含立即重启按钮。"></div></details>
+</main></body></html>

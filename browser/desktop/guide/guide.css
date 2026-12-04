@@ -1,0 +1,30 @@
+* { box-sizing: border-box; }
+:root { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; color: #1d322d; background: #f4f7f5; }
+body { margin: 0; }
+main { width: min(1160px,100%); margin: auto; padding: clamp(20px,4vw,54px); }
+header { margin-bottom: 25px; }
+h1, h2, h3, p, blockquote, dl, dd { margin: 0; }
+h1 { font-size: clamp(28px,3.2vw,42px); letter-spacing: -.04em; }
+header p { margin-top: 6px; color: #4b6359; }
+.steps { list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; padding: 0; margin: 0; }
+.steps li { counter-increment: step; background: white; border: 1px solid #d6e2db; border-radius: 14px; padding: clamp(16px,2vw,24px); }
+h2 { display: flex; align-items: center; gap: 9px; font-size: 20px; }
+h2::before { content: counter(step); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font: 600 15px "Segoe UI", sans-serif; color: white; background: #185b45; }
+.steps p, dd { font-size: 14px; line-height: 1.7; }
+.steps h2 + p { margin: 13px 0 18px; }
+img { display: block; max-width: 100%; height: auto; }
+blockquote { padding: 12px 14px; border-left: 3px solid #32755a; border-radius: 4px; background: #ecf5ef; line-height: 1.65; font-size: 15px; user-select: all; }
+h3 { font-size: 14px; margin-top: 20px; margin-bottom: 5px; }
+.confirm { margin-top: 10px; color: #476156; }
+kbd { color: #184a36; background: #f3f7f5; border: 1px solid #becfc5; border-radius: 4px; padding: 0 4px; }
+details { margin-top: 16px; background: white; border: 1px solid #d6e2db; border-radius: 12px; }
+summary { cursor: pointer; padding: 14px 18px; font-weight: 600; }
+summary:focus-visible { outline: 2px solid #185b45; border-radius: 12px; }
+.more { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 4px 20px 20px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; }
+dt { font-weight: 600; }
+.more img { width: min(32%,250px); }
+@media(max-width:820px) { .steps { grid-template-columns: 1fr; } .steps img { margin: 0 auto; } .more { display: grid; } .more img { width: min(100%,292px); } }
+
+.help { padding: 0 20px 16px; font-size: 14px; line-height: 1.7; }
+.help p+p { margin-top: 7px; }

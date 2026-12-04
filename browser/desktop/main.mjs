@@ -19,6 +19,10 @@ import {clientConfig} from '../client-setup.mjs';
 import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mjs';
 import {github,setToken} from './github.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
+const guideAddress='mdy://guide/';
+const guideFile=pathToFileURL(path.join(dir,'guide','index.html')).href;
+function displayURL(url){return url===guideFile?guideAddress:url;}
+function loadAddress(url){return url===guideAddress||url==='mdy://guide'?guideFile:address(url);}
 const newTabPage='https://www.google.com/';
 const origin='https://plan.fpgabbs.cn',start=origin+'/workspace.html#projectTodos';
 const id=process.argv.find(a=>/^[0-9a-f]{12}$/.test(a));
@@ -34,7 +38,7 @@ function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...ro
 function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
 function life(a){try{const d=read(path.join(a.dir,'window.json'));return alive(d.pid)?d:null;}catch{return null;}}
 function writeLife(){save(path.join(p.dir,'window.json'),{pid:process.pid,hidden});}
-function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
+function saveTabs(){const urls=[...views.values()].map(v=>displayURL(v.webContents.getURL())).filter(u=>u===guideAddress||u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
 function retired(){return path.join(p.dir,'exit-background.json');}
 function launchEnabled(){for(const a of profiles())if(a.id!==id&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
 function maybeNotify(foreground=(win?.isFocused()||win?.webContents.isFocused()||views.get(active)?.webContents.isFocused())&&win?.isVisible()&&!win?.isMinimized()){
@@ -50,7 +54,7 @@ app.setPath('userData',path.join(p.dir,'browser-data'));
 app.setAppUserModelId('MDY.PlanBrowser');app.setName('MDY 计划站');Menu.setApplicationMenu(null);
 let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
-let repositoryTab;
+let repositoryTab,guideTab;
 const captionHeight=30;
 const toolbarHeight=82;
 const contentTop=captionHeight+toolbarHeight;
@@ -62,7 +66,7 @@ const views=new Map(), timers=[], recentTabs=new Set();
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function model(){return {theme:selectedTheme(),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
-  active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
+  active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:displayURL(v.webContents.getURL()),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
   if(frameTheme!==state.theme.id){
@@ -95,7 +99,7 @@ function select(id){if(!views.has(id))throw Error('标签已关闭');if(active&&
   recentTabs.delete(id);recentTabs.add(id);
   active=id;win.contentView.addChildView(views.get(id));if(drawer)win.contentView.addChildView(panel);layout();broadcast();}
 function create(url){
-  if(url!=='about:blank')url=address(url);const v=new WebContentsView({webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+  if(url!=='about:blank')url=loadAddress(url);const v=new WebContentsView({webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
   const wc=v.webContents;views.set(wc.id,v);select(wc.id);
   for(const name of ['will-navigate','will-redirect'])wc.on(name,(e,url)=>{if(!/^https?:\/\//i.test(url)&&url!=='about:blank')e.preventDefault();});
   wc.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url)||url==='about:blank')setImmediate(()=>create(url));return {action:'deny'};});
@@ -163,6 +167,15 @@ async function actions(op,value){
       const mine=await identity.inspect().catch(()=>({message:'会话未核验'}));
       return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a),...(a.id===id?{identity:mine}:{})}));
     }
+    case 'guide':{
+      hidePanel();
+      const existing=[...views.values()].find(v=>v.webContents.getURL()===guideFile);
+      const pending=views.get(guideTab)?.webContents;
+      if(existing)select(existing.webContents.id);
+      else if(pending&&!pending.getURL()&&pending.isLoading())select(guideTab);
+      else guideTab=create(guideAddress);
+      return;
+    }
     case 'github':{
       hidePanel();
       const url='https://github.com/'+settings.repository;
@@ -221,7 +234,7 @@ async function actions(op,value){
       const setup=JSON.parse(stdout);save(path.join(home,'workspace-access.json'),{ids:selected.map(a=>a.id)});log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({id:a.id,name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
     case 'tab':select(Number(value));return;
     case 'newTab':create(newTabPage);return;
-    case 'navigate':{const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
+    case 'navigate':{const url=loadAddress(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
     case 'refresh':views.get(current()).webContents.reload();return;
     case 'back':case 'forward':{const h=views.get(current()).webContents.navigationHistory;if(op==='back'&&h.canGoBack())h.goBack();if(op==='forward'&&h.canGoForward())h.goForward();return;}
     case 'closeTab':{const tab=Number(value)||active,v=views.get(tab);if(!v)return;
