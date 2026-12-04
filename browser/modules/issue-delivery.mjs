@@ -5,10 +5,10 @@ import {home,read,save,settings} from '../common.mjs';
 import {issueClient} from '../desktop/github.mjs';
 
 export const destination=`https://github.com/${settings.repository}/issues`;
+export const issueFormUrl=destination+'/new';
 const resource=`/repos/${settings.repository}/issues`;
 export const hash=value=>createHash('sha256').update(value).digest('hex');
 export const marker=(kind,id)=>`<!-- mdy-${kind}:${id} -->`;
-export const issueDraftUrl=({title,body})=>destination+'/new?'+new URLSearchParams({title,body});
 export const authMissing=e=>e?.code==='GITHUB_AUTH_REQUIRED'||e?.status===401;
 const refused=e=>[400,401,403,404,410,422,429].includes(e?.status);
 

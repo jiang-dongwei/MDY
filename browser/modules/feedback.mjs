@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {issueClient} from '../desktop/github.mjs';
 import {automaticFeedback} from './auto-feedback.mjs';
 import {object} from './domains.mjs';
-import {authMissing,connectIssues,destination,findIssue,hash,issueDraftUrl,issueState,marker,postIssue,publicIssueRead} from './issue-delivery.mjs';
+import {authMissing,connectIssues,destination,findIssue,hash,issueFormUrl,issueState,marker,postIssue,publicIssueRead} from './issue-delivery.mjs';
 
 const ttl=10*60000;
 const fields=Object.freeze({title:120,body:3200});
@@ -22,7 +22,7 @@ function clean(value,field){
 
 const output=(id,row)=>({draftId:id,status:row.status==='sending'?'unknown':row.status,...(row.url?{url:row.url}:{}),
   ...(row.status==='sending'||row.status==='unknown'?{message:'结果尚未确认；用原草稿编号核对，不要重复提交。'}:{}),
-  ...(row.status==='form_ready'?{message:'尚未发布。请在 GitHub 的可编辑表单中再次核对并手动提交；不要重复打开并提交。'}:{}),
+  ...(row.status==='form_ready'?{message:'尚未发布。请把预览的标题和正文粘贴到 GitHub 表单，再手动核对并提交；已提交时请勿重发。'}:{}),
   ...(row.status==='rejected'?{message:'GitHub 拒绝了写入。请检查仓库 Issue 权限；如需重试，重新预览和确认。'}:{})});
 
 export function manualFeedback({store=issueState,connect=()=>issueClient('manual'),publicRead=publicIssueRead,now=Date.now}={}){
@@ -90,10 +90,8 @@ export function manualFeedback({store=issueState,connect=()=>issueClient('manual
       result=await postIssue(api,{title:row.title,body:row.body});
     }catch(e){result={status:authMissing(e)?'auth_required':'rejected'};}
     if(result.status!=='auth_required')return complete(id,row,result);
-    const url=issueDraftUrl(row);
-    const draftUrl=url.length<=7500?url:destination+'/new';
     const receipt=await complete(id,row,{status:'form_ready'});
-    return {...receipt,editableFormUrl:draftUrl,...(draftUrl===url?{}:{title:row.title,body:row.body,message:receipt.message+' 内容太长，请将预览手动填入表单。'})};
+    return {...receipt,editableFormUrl:issueFormUrl};
   }
   return {prepare,submit,check};
 }

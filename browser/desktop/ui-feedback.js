@@ -17,6 +17,7 @@ async function renderFeedback(){
   if(prefs.lastReport?.status==='unknown')note('上次自动提交结果未确认，不会重发同一故障。');
   else if(prefs.lastReport?.url)button('查看最近核实的 Issue',()=>api('feedbackOpen',prefs.lastReport.url));
   button('填写手动反馈',()=>editFeedback(),true);
+  if(prefs.status==='auth_required')button('打开 GitHub 空白 Issue 表单',()=>api('feedbackForm'));
   button(prefs.authorization?'管理 GitHub 发帖授权':'授权 GitHub 发帖',()=>editFeedbackAuth(prefs));
 }
 function editFeedbackAuth(prefs){
@@ -25,12 +26,13 @@ function editFeedbackAuth(prefs){
   if(prefs.authorization)note('当前方式：'+(prefs.authorization==='cli'?'已登录的 GitHub CLI':'此用途专用令牌')+'。');
   const token=input('GitHub 访问令牌（可选）','','password');
   token.maxLength=2048;
-  note('未安装 gh 时，可在 GitHub 创建专用、短期令牌：仓库支持时仅授予此仓库 Issues 读写；普通外部贡献者若无法选仓库，可用经典令牌的 public_repo 权限（范围较大）。');
-  button('打开 GitHub 令牌设置',()=>api('feedbackTokenHelp'));
+  note('建议使用本机已登录的 gh。也可在 GitHub 创建仅限此仓库 Issues 读写的专用令牌，设置较短有效期，在下方仅于本机输入，不要发到聊天。若不能授予该权限，请使用手动表单；自动反馈仍显示待授权。');
+  note('可在此撤销本机授权，也可在 GitHub 撤销令牌。');
+  button('授权使用已登录的 gh',async()=>{await api('feedbackAuth',{mode:'cli'});await renderFeedback();},true);
+  button('打开 GitHub 最小权限令牌设置',()=>api('feedbackTokenHelp'));
   button('授权使用专用令牌',async()=>{
     const value=token.value;token.value='';await api('feedbackAuth',{mode:'token',token:value});await renderFeedback();
-  },true);
-  button('授权使用已登录的 gh',async()=>{await api('feedbackAuth',{mode:'cli'});await renderFeedback();});
+  });
   if(prefs.authorization)button('撤销本机发帖授权',async()=>{await api('feedbackAuth',{mode:'revoke'});await renderFeedback();});
   button('返回反馈',renderFeedback);
 }
@@ -56,23 +58,27 @@ function previewFeedback(draft,previous){
     edit.disabled=true;
     try{
       const result=await api('feedback',{action:'submit',draftId:draft.draftId,approval:'确认公开发布'});
-      if(section==='feedback'&&feedbackPage===page)showFeedbackReceipt(result,previous);
+      if(section==='feedback'&&feedbackPage===page)showFeedbackReceipt(result,previous,draft);
     }finally{edit.disabled=false;}
   },true);
   $('body').append(submit,edit);
 }
-function showFeedbackReceipt(receipt,previous){
+function showFeedbackReceipt(receipt,previous,draft){
   feedbackPage={};$('body').replaceChildren();status('');
   const {status:outcome,draftId,url,editableForm}=receipt;
   note(outcome==='published'?'已在 GitHub 回读确认。':receipt.message||'尚未发布。');
   if(url)button(outcome==='published'?'查看已发布的 Issue':'查看可能对应的 Issue',()=>api('feedbackOpen',url));
   if(editableForm){
-    if(receipt.title){note('标题：'+receipt.title);const text=el('pre',receipt.body);text.className='feedback-preview';$('body').append(text);}
-    button('打开 GitHub 可编辑表单',()=>api('feedbackForm',draftId),true);
+    if(draft){
+      input('标题（可选中复制）',draft.title).readOnly=true;
+      const label=el('label','正文（可选中复制）'),text=el('textarea');text.readOnly=true;text.rows=4;text.value=draft.body;
+      label.append(text);$('body').append(label);
+    }
+    button('打开 GitHub 空白 Issue 表单',()=>api('feedbackForm'),true);
   }
   if(draftId&&['unknown','form_ready'].includes(outcome))button('只核对原草稿',async()=>{
     const page=feedbackPage,result=await api('feedback',{action:'check',draftId});
-    if(section==='feedback'&&feedbackPage===page)showFeedbackReceipt(result,previous);
+    if(section==='feedback'&&feedbackPage===page)showFeedbackReceipt(result,previous,draft);
   });
   if(outcome==='rejected')button('返回编辑',()=>editFeedback(previous));
   button('返回反馈',renderFeedback);

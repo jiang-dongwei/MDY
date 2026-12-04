@@ -7,6 +7,7 @@ import {JSDOM} from 'jsdom';
 import {automaticFeedback} from './modules/auto-feedback.mjs';
 import {feedbackRequest,manualFeedback} from './modules/feedback.mjs';
 import {destination,issueStore} from './modules/issue-delivery.mjs';
+import {issueClient} from './desktop/github.mjs';
 
 function fixture(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mdy-feedback-'));
@@ -57,7 +58,7 @@ test('manual feedback previews verbatim, binds scope and confirmation, verifies 
   assert.ok(!JSON.stringify(store.load()).includes(manualArgs.body));
 });
 
-test('ambiguous manual POST reconciles by marker without replay; no-auth fallback is editable, not success',async t=>{
+test('ambiguous manual POST reconciles without replay; no-auth fallback uses a blank form, not success',async t=>{
   const store=fixture(t),gh=github(),manual=manualFeedback({store,connect:gh.connect,publicRead:gh.api});
   const draft=await manual.prepare(manualArgs,'scope');gh.ambiguous=true;
   assert.equal((await manual.submit(draft.draftId,'1','scope')).status,'unknown');
@@ -67,10 +68,18 @@ test('ambiguous manual POST reconciles by marker without replay; no-auth fallbac
   const form=await manual.submit(other.draftId,'1','scope');
   const url=new URL(form.editableFormUrl);
   assert.equal(form.status,'form_ready');assert.equal(url.pathname,'/jiang-dongwei/MDY/issues/new');
-  assert.equal(url.searchParams.get('title'),other.title);assert.equal(url.searchParams.get('body'),other.body);
+  assert.equal(url.search,'');assert.equal(url.hash,'');assert.doesNotMatch(form.editableFormUrl,/title|body/);
   assert.equal(gh.posts.length,1);
   gh.rows.push({number:2,html_url:destination+'/2',title:other.title,body:other.body});
   assert.equal((await manual.check(other.draftId,'scope')).status,'published');
+});
+
+test('issue token authorization never probes the preference synchronization token',async t=>{
+  const checked=[];
+  t.mock.method(fs,'existsSync',file=>{checked.push(file);return false;});
+  await assert.rejects(issueClient('token'),{code:'GITHUB_AUTH_REQUIRED'});
+  assert.equal(checked.length,1);
+  assert.match(checked[0],/[\\/]feedback[\\/]jiang-dongwei[\\/]MDY[\\/]auth\.json$/);
 });
 
 function receipts(i,{failure=false,op='plan.update',noChange=false,code='SERVER_NOT_CONFIRMED'}={}){
@@ -183,5 +192,6 @@ test('sidebar feedback starts blank, previews literal text, then explicitly subm
   assert.deepEqual(calls.map(([,a])=>a.action),['status','prepare']);
   button('确认公开发布').click();await idle();
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),['feedback',{action:'submit',draftId:id,approval:'确认公开发布'}]);
-  assert.ok(button('打开 GitHub 可编辑表单'));
+  assert.ok(button('打开 GitHub 空白 Issue 表单'));
+  assert.equal(doc.querySelector('#body textarea').value,html);
 });

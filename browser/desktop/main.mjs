@@ -22,7 +22,7 @@ import {clientConfig} from '../client-setup.mjs';
 import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mjs';
 import {github,setToken,issueClient,setIssueToken,clearIssueToken} from './github.mjs';
 import {autoFeedback,feedbackRequest} from '../modules/feedback.mjs';
-import {connectIssues,destination} from '../modules/issue-delivery.mjs';
+import {connectIssues,destination,issueFormUrl} from '../modules/issue-delivery.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
 const guideAddress='mdy://guide/';
 const newTabPage='https://www.google.com/';
@@ -40,7 +40,7 @@ function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...ro
 function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
 function life(a){try{const d=read(path.join(a.dir,'window.json'));return alive(d.pid)?d:null;}catch{return null;}}
 function writeLife(){save(path.join(p.dir,'window.json'),{pid:process.pid,hidden});}
-function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u)).map(u=>u.startsWith(destination+'/new?')?destination+'/new':u);save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
+function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
 function retired(){return path.join(p.dir,'exit-background.json');}
 function launchEnabled(){for(const a of profiles())if(a.id!==id&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
 function maybeNotify(foreground=(win?.isFocused()||win?.webContents.isFocused()||views.get(active)?.webContents.isFocused())&&win?.isVisible()&&!win?.isMinimized()){
@@ -58,7 +58,6 @@ let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
 let webDownloads;
-const editableFeedback=new Map();
 const captionHeight=30;
 const toolbarHeight=82;
 const contentTop=captionHeight+toolbarHeight;
@@ -191,18 +190,11 @@ async function actions(op,value){
     case 'dismiss':hidePanel();return;
     case 'feedback':{
       const result=await feedbackRequest('desktop:'+id,value);
-      if(result.editableFormUrl){
-        if(editableFeedback.size>=20)editableFeedback.delete(editableFeedback.keys().next().value);
-        editableFeedback.set(result.draftId,result.editableFormUrl);
-        const {editableFormUrl,...details}=result;
-        return {...details,editableForm:true};
-      }
-      return {...result,editableForm:editableFeedback.has(result.draftId)};
+      const {editableFormUrl,...details}=result;
+      return {...details,editableForm:result.status==='form_ready'};
     }
     case 'feedbackForm':{
-      const url=editableFeedback.get(value);
-      if(!url)throw Error('表单已打开或已失效，请在对应 GitHub 标签页核对；不要重复提交。');
-      editableFeedback.delete(value);hidePanel();create(url);return;
+      hidePanel();create(issueFormUrl);return;
     }
     case 'feedbackOpen':{
       const issue=new URL(value);
@@ -222,7 +214,7 @@ async function actions(op,value){
       else await connectIssues(()=>issueClient('cli'));
       return autoFeedback.configure({authorization:value.mode});
     }
-    case 'feedbackTokenHelp':hidePanel();create('https://github.com/settings/tokens');return;
+    case 'feedbackTokenHelp':hidePanel();create('https://github.com/settings/personal-access-tokens/new');return;
     case 'resizePanel':panelHeight=Math.max(92,Math.min(410,Number(value)||178));positionPanel();return;
     case 'downloads':return webDownloads.list();
     case 'cancelDownload':return webDownloads.cancel(value);
