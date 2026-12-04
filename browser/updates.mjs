@@ -21,6 +21,13 @@ export function choose(releases,current) {
       const asset=release.assets?.find(a=>a.name===name);
       const url='https://github.com/'+repo+'/releases/download/'+release.tag_name+'/'+name;
       if(asset?.browser_download_url!==url||!/^sha256:[a-f0-9]{64}$/.test(asset?.digest||'')||!Number.isSafeInteger(asset.size)||asset.size<=0)continue;
+      // The user-facing release has one installer. Compatible browsers read the component from the same source tag.
+      const body=release.body||'';
+      const note=body.match(/<!-- mdy-update (\S+) ([a-f0-9]{64}) (\d{1,10}) -->/);
+      if(name===names[1]&&note?.[1]===names[0]&&Number(note[3])>0){
+        best={version,name:names[0],url:'https://raw.githubusercontent.com/'+repo+'/'+release.tag_name+'/browser/distribution/windows-update.exe',digest:note[2],size:Number(note[3]),notes:body.replace(note[0],'').trim().slice(0,3000)};
+        break;
+      }
       best={version,name,url,digest:asset.digest.slice(7),size:asset.size,notes:(release.body||'').slice(0,3000)};break;
     }
   }

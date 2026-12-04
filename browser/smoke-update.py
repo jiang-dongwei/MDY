@@ -47,6 +47,13 @@ def hidden(version_dir, account):
 
 
 run(installer, "--test-install")
+# Repeat with a live account lock; both regular and updater paths must succeed without touching the session.
+lock=root/'profiles'/'installation-fixture'/'session.lock'
+lock.parent.mkdir(parents=True);lock.write_text(str(os.getpid()))
+run(installer,"--test-install")
+run(installer,"--test-install","--update")
+assert lock.exists()
+lock.unlink()
 assert 'mdy-workspace' in (Path(env['CODEX_HOME'])/'config.toml').read_text(encoding='utf-8')
 assert read(root/'mcp-config.json')['mcpServers']['mdy-workspace']['command']==str(root/'CodexBridge.exe')
 version = (root / "current").read_text().strip()
@@ -71,9 +78,9 @@ tag = "browser-v" + version
 component = next(installer.parent.glob("MDY-Components-" + version + "-*-win-x64.exe"))
 with component.open("rb") as f:
     sha = hashlib.file_digest(f, "sha256").hexdigest()
-release = {"tag_name": tag, "body": "后台更新测试 · 验证当前 Windows 安装包", "assets": [{
-    "name": component.name, "size": component.stat().st_size, "digest": "sha256:" + sha,
-    "browser_download_url": "https://github.com/jiang-dongwei/MDY/releases/download/" + tag + "/" + component.name}]}
+release = {"tag_name": tag, "body": "后台更新测试\n<!-- mdy-update "+component.name+" "+sha+" "+str(component.stat().st_size)+" -->", "assets": [{
+    "name": installer.name, "size": installer.stat().st_size, "digest": "sha256:"+"a"*64,
+    "browser_download_url": "https://github.com/jiang-dongwei/MDY/releases/download/"+tag+"/"+installer.name}]}
 # Only the disposable previous-version fixture intercepts GitHub transport and suppresses relaunch.
 main_file = old_dir / "browser/desktop/main.mjs"
 source = main_file.read_text(encoding="utf-8")

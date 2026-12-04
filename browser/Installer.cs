@@ -25,22 +25,42 @@ internal static class Installer {
         link.TargetPath=Path.Combine(Paths.Root,"MDYPlan.exe");link.WorkingDirectory=Paths.Root;
         link.Description="MDY 计划站专用浏览器";link.Save();
     }
+    private sealed class ProgressWindow : Form {
+        readonly Label message = new Label { Dock=DockStyle.Top, Height=28, Text="正在准备 MDY 计划站…" };
+        public ProgressWindow() {
+            Text="MDY 计划站"; ClientSize=new System.Drawing.Size(310,70);
+            Padding=new Padding(16,10,16,12); FormBorderStyle=FormBorderStyle.FixedDialog;
+            StartPosition=FormStartPosition.CenterScreen; ControlBox=false;
+            Controls.Add(new ProgressBar { Dock=DockStyle.Bottom, Height=6, Style=ProgressBarStyle.Marquee });
+            Controls.Add(message); Show(); Refresh();
+        }
+        public void Report(string text) { message.Text=text; Application.DoEvents(); }
+    }
     [STAThread] static int Main(string[] args) {
         bool test=Array.IndexOf(args,"--test-install")>=0;
         if(test && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("MDY_BROWSER_HOME")))return 2;
         bool prepare=Array.IndexOf(args,"--prepare-only")>=0;
-        bool nextStart=test && Array.IndexOf(args,"--next-start")>=0;
+        bool activeSession=false;
         bool update=Array.IndexOf(args,"--update")>=0;
+        ProgressWindow progress=null;
         try {
-            if(!test&&!update&&!prepare&&MessageBox.Show("为当前 Windows 用户安装 MDY 计划站专用浏览器？\n\n包含 Chromium、内置计划站终端和本机 Codex 连接服务。","安装 MDY 计划站",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return 0;
             Paths.WaitForParent(args);
+            if(!test&&!update&&!prepare){Application.EnableVisualStyles();progress=new ProgressWindow();}
             using(var mutex=Paths.InstallerLock()) {
-                if(!prepare&&!nextStart&&Paths.SessionsOpen())throw new IOException("请保存并关闭各账号的计划站窗口后重试");
+                activeSession=Paths.SessionsOpen();
                 Directory.CreateDirectory(Paths.Root);
                 var versions=Path.Combine(Paths.Root,"versions");Directory.CreateDirectory(versions);
                 string version=Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
                 var final=Paths.VersionDir(version);
-                if(update && File.Exists(Path.Combine(Paths.Root,"current")) && Version.Parse(Paths.Current("current"))>=Version.Parse(version))throw new InvalidDataException("当前版本已安装或更新");
+                var pointer=Path.Combine(Paths.Root,"current");
+                if(File.Exists(pointer)){
+                    var installed=Paths.Current("current");
+                    if(Version.Parse(installed)>=Version.Parse(version) && File.Exists(Path.Combine(Paths.VersionDir(installed),"ready")) && File.Exists(Path.Combine(Paths.Root,"MDYPlan.exe"))){
+                        if(!test&&!update&&!prepare)Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));
+                        return 0;
+                    }
+                }
+                if(progress!=null)progress.Report(activeSession?"正在更新，当前窗口可以继续使用…":"正在安装 MDY 计划站…");
                 if(!Directory.Exists(final)) {
                     var stage=Path.Combine(versions,"install-"+Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(stage);
@@ -48,6 +68,7 @@ internal static class Installer {
                         using(var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
                         using(var zip=new ZipArchive(resource,ZipArchiveMode.Read)){
                             if(zip.GetEntry("engine/MDYWorkspace.exe")==null){
+                                if(!File.Exists(pointer))throw new InvalidDataException("首次安装请下载 MDY 计划站完整安装包。");
                                 var baseDir=Paths.VersionDir(Paths.Current("current"));
                                 var ini=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(Path.Combine(baseDir,@"browser\settings.json")));
                                 if((string)ini["electronVersion"]!=RuntimeBase.Engine)throw new InvalidDataException("组件所需的浏览器内核不一致");
@@ -57,6 +78,7 @@ internal static class Installer {
                                 foreach(var name in new[]{"engine","runtime"})ShareRuntime(Path.Combine(baseDir,name),Path.Combine(stage,name));
                             }
                             foreach(var item in zip.Entries){
+                                if(progress!=null)Application.DoEvents();
                                 var target=Path.GetFullPath(Path.Combine(stage,item.FullName));
                                 if (!target.StartsWith(stage+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("安装包路径无效");
                                 if(String.IsNullOrEmpty(item.Name))continue;
@@ -79,13 +101,14 @@ internal static class Installer {
                     Shortcut(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
                 }
             }
+            if(progress!=null)progress.Report(activeSession?"更新已就绪，下次打开生效。":"安装完成，正在打开…");
             if(!test || !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CODEX_HOME"))){
                 var v=Paths.VersionDir(Paths.Current("current"));
                 var configure=Paths.Command(Path.Combine(v,@"runtime\node.exe"),Path.Combine(v,@"browser\cli.mjs"),"setup");
                 configure.EnvironmentVariables["MDY_BROWSER_HOME"]=Paths.Root;
                 using(var child=Process.Start(configure)){child.WaitForExit(35000);}
             }
-            if(!test)Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));return 0;
-        }catch(Exception e){if(test||prepare)Console.Error.WriteLine(e.ToString());else MessageBox.Show(e.Message,"安装未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}
+            if(!test&&!activeSession)Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));return 0;
+        }catch(Exception e){if(test||prepare)Console.Error.WriteLine(e.ToString());else MessageBox.Show(e.Message,"安装未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}finally{if(progress!=null)progress.Dispose();}
     }
 }

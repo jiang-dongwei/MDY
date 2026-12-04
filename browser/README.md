@@ -18,7 +18,7 @@ Windows x64 完整安装包内置 Chromium 和 Node。首次安装会生成固�
 
 启动时及运行期间每 30 分钟读取 jiang-dongwei/MDY 的 GitHub Releases。后台下载、核验 SHA-256 并解包，当前窗口有焦点时提示版本、最多三条更新内容和立即重启。版本独立于账号及 MCP 连接配置。
 
-浏览器发布使用 browser-vX.Y.Z 正式标签。附上 dist/browser 中对应版本的完整包及组件包。组件包文件名包含匹配的 Electron 版本与 Node 指纹，可用于 MCP、UI 更新，完整包用于首次安装和需要更换内核的更新。保留上一版本用于回滚。
+正式版使用 browser-vX.Y.Z 标签。发布页仅上传该版本完整安装包；将构建的组件包复制为 browser/distribution/windows-update.exe 后一并打标签。发布说明末尾添加隐藏元数据 `<!-- mdy-update 组件文件名 SHA256 十进制字节数 -->`。兼容客户端按发布标签下载并核对大小和 SHA-256，旧客户端和内核变更使用完整包。
 
 ## 构建
 

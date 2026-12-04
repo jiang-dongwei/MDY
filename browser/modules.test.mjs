@@ -28,3 +28,14 @@ test('multi-account writes resolve every target before any writes, bind previews
  await assert.rejects(multi({items:[items[0],{...items[1],accountId:'x'}],approval:'本次确认'},resolve,exec));assert.deepEqual(calls,[]);
  const result=await multi({items,approval:'本次确认'},resolve,exec);assert.deepEqual(calls,[['a','one'],['b','two']]);assert.deepEqual(result.unprocessed,[items[2]]);
 });
+
+test('single installer release keeps the small automatic update scoped to the official source tag',()=>{
+  const version='0.9.3',tag='browser-v'+version,full='MDY-Plan-Browser-'+version+'-win-x64.exe';
+  const small='MDY-Components-'+version+'-electron-'+settings.electronVersion+'-node-'+settings.nodeSha256.slice(0,12)+'-win-x64.exe';
+  const asset={name:full,browser_download_url:'https://github.com/'+settings.repository+'/releases/download/'+tag+'/'+full,size:702,digest:'sha256:'+'b'.repeat(64)};
+  const release={tag_name:tag,assets:[asset],body:'更新说明\n<!-- mdy-update '+small+' '+'a'.repeat(64)+' 199 -->'};
+  const chosen=choose([release],'0.9.2');
+  assert.equal(chosen.url,'https://raw.githubusercontent.com/'+settings.repository+'/'+tag+'/browser/distribution/windows-update.exe');
+  assert.equal(chosen.notes,'更新说明');assert.equal(chosen.size,199);
+  assert.equal(choose([{...release,body:release.body.replace(small,'unknown')}],'0.9.2').name,full);
+});

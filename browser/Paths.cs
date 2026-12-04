@@ -46,7 +46,7 @@ internal static class Paths {
     }
     internal static Mutex InstallerLock() {
         var m=new Mutex(false,@"Local\MDYPlanBrowserInstaller");
-        try { if(!m.WaitOne(TimeSpan.FromSeconds(15)))throw new IOException("另一个安装正在进行"); }
+        try { if(!m.WaitOne(TimeSpan.FromMinutes(3)))throw new IOException("另一个安装正在进行"); }
         catch(AbandonedMutexException){}
         return m;
     }

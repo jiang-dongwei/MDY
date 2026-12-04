@@ -1,6 +1,8 @@
 # MDY 计划站浏览器
 
-Windows x64 专用浏览器，内置 Chromium、计划站终端和 MCP。首次安装请选择发布页中的 **MDY-Plan-Browser** 完整安装包。[下载最新版本](https://github.com/jiang-dongwei/MDY/releases/latest)
+[**下载安装 Windows 版**](https://github.com/jiang-dongwei/MDY/releases/download/browser-v0.9.3/MDY-Plan-Browser-0.9.3-win-x64.exe)
+
+双击安装包即可打开计划站。以后由浏览器自动检查更新。
 
 1. 打开计划站，用自己的账号登录。
 2. 点击右栏「连接」。只有一个账号时自动检测，多个账号时选择本次要使用的账号。
