@@ -16,6 +16,7 @@ import {readIdentity} from '../common.mjs';
 import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
 import {attachTerminal} from './host.mjs';
 import {attachDownloads} from './downloads.mjs';
+import {shellStatePublisher} from './shell-state.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
@@ -56,6 +57,7 @@ let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
 let webDownloads;
+const shellState=shellStatePublisher();
 const captionHeight=30;
 const toolbarHeight=82;
 const contentTop=captionHeight+toolbarHeight;
@@ -76,7 +78,7 @@ function broadcast(){if(!win||win.isDestroyed())return;const state=model();
     win.setBackgroundColor(state.theme.tint);
     frameTheme=state.theme.id;
   }
-  for(const wc of [win.webContents,panel?.webContents])if(wc&&!wc.isDestroyed())wc.send('desk:state',state);}
+  shellState.send(state,[win.webContents,panel?.webContents]);}
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
   const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
@@ -110,7 +112,8 @@ function create(url){
   wc.on('focus',hidePanel);wc.on('page-title-updated',broadcast);wc.on('did-navigate',broadcast);wc.on('did-navigate-in-page',broadcast);
   wc.on('before-input-event',(event,input)=>keyboard(event,input));wc.on('did-finish-load',()=>{if(siteURL(wc.getURL())){
     terminal?.loaded(wc.id);syncSidebar(wc.id).catch(()=>{});}broadcast();});
-  wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3)win.webContents.send('desk:state',{...model(),error:'网页加载失败，可从地址栏刷新。'});});
+  wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3&&win&&!win.isDestroyed())
+    shellState.send({...model(),error:'网页加载失败，可从地址栏刷新。'},[win.webContents],{force:true});});
   wc.loadURL(url).catch(()=>{});return wc.id;
 }
 async function syncSidebar(id){const hide=(await terminal.local.get('hideSidebar')).hideSidebar===true;
@@ -339,6 +342,7 @@ async function boot(){
   win.setAppDetails({appId:'MDY.PlanBrowser',appIconPath:path.join(dir,'plan.ico'),appIconIndex:0,
     relaunchCommand:'"'+path.join(home,'MDYPlan.exe')+'"',relaunchDisplayName:'MDY 计划站'});
   panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  for(const wc of [win.webContents,panel.webContents])wc.on('dom-ready',()=>shellState.reset(wc));
   panel.setBackgroundColor('#00000000');panel.setBorderRadius?.(13);panel.setVisible(false);
   panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));panel.webContents.on('will-navigate',e=>e.preventDefault());
   win.on('blur',hidePanel);win.webContents.on('focus',()=>{if(!prompting)hidePanel();});
