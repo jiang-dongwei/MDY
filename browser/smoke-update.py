@@ -242,6 +242,23 @@ probe = r"""
     await actions('upgrade',release.version);
     }
 """
+candidate_probe = r"""
+    const original=await actions('feedback',{action:'status'});
+    const flagFile=path.join(home,'feedback-smoke.json');
+    if(!fs.existsSync(flagFile)){
+      if(!original.enabled||original.authorization!==null||original.status!=='auth_required')throw Error('Unexpected unconfigured feedback state');
+      await actions('feedbackToggle',false);
+      save(path.join(home,'workspace-access.json'),{ids:[p.id]});
+      const loggedOut=await actions('connectSession',p.id);
+      if(loggedOut.verified||loggedOut.session!=='logged_out')throw Error('Expected saved account without site session');
+      const verified=await actions('connectLogin',p.id);
+      if(!verified.verified||verified.username!=='offline-qa-b'||verified.actor!=='QA offline-qa-b')throw Error('Saved-account login was not read back');
+      save(flagFile,{stage:1,authorized:original.authorization,disabled:!(await actions('feedback',{action:'status'})).enabled,loggedOut:loggedOut.session,verified:verified.verified});
+    }else{
+      if(original.enabled||original.status!=='disabled')throw Error('Feedback opt-out did not survive restart');
+      save(flagFile,{...read(flagFile),stage:2});
+    }
+"""
 login_fixture = r"""
   if(qa){
     let username='wrong-fixture';
@@ -323,6 +340,28 @@ try:
 finally:
     (profile / "qa-close").touch()
     wait_for(lambda: not list((root/"profiles").glob("*/session.lock")))
+if args.previous_installer:
+    # Instrument only the disposable installed copy. The synthetic HTTPS handler prevents real sign-in.
+    candidate_main=current_dir/'browser/desktop/main.mjs'
+    source=candidate_main.read_text(encoding='utf-8')
+    test_login=login_fixture.replace("let username='wrong-fixture';", "let username='';").replace(
+        "if(url.pathname.startsWith('/api/'))return Response.json", "if(url.pathname==='/api/session'&&!username)return Response.json({}, {status:401});\n      if(url.pathname.startsWith('/api/'))return Response.json")
+    assert source.count('  win=new BrowserWindow(')==1 and source.count('await evaluate();')==1
+    candidate_main.write_text(source.replace('  win=new BrowserWindow(',test_login+'  win=new BrowserWindow(').replace('await evaluate();','await evaluate();'+candidate_probe),encoding='utf-8')
+    proof=root/'feedback-smoke.json'
+    for stage in [1,2]:
+        (profile/'qa-close').unlink(missing_ok=True)
+        child=hidden(current_dir,account)
+        try:
+            wait_for(lambda: (proof.exists() and read(proof).get('stage')==stage) or child.poll() is not None)
+            assert proof.exists() and read(proof).get('stage')==stage,read(profile/'last-error.json')
+        finally:
+            (profile/'qa-close').touch()
+            child.wait(12)
+        assert child.returncode==0
+    assert read(proof)=={'stage':2,'authorized':None,'disabled':True,'loggedOut':'logged_out','verified':True}
+    assert personal.read_bytes()==personal_before
+    print('Hidden candidate feedback defaults/opt-out restart and saved-account login readback verified.',flush=True)
 run(root / "MDYPlan.exe", "--rollback", "--qa-no-launch")
 assert (root / "current").read_text().strip() == old and (root / "previous").read_text().strip() == version
 assert read(profile / "profile.json") == profile_before

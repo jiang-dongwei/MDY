@@ -1,12 +1,14 @@
 import readline from 'node:readline';
 import path from 'node:path';
 import fs from 'node:fs';
-import {profile,read,call,readIdentity,settings,home} from '../common.mjs';
+import {profile,read,call,readIdentity,settings,home,observeReceipt} from '../common.mjs';
 import {domains,domainRequest,object,text} from './domains.mjs';
 import {multi,multiTool} from './multi.mjs';
 import {confirmation,workflowTool,workflow} from './workflow.mjs';
 import {preferenceTool,preferences,publicPrefs} from './preferences.mjs';
 import {feedbackTool,feedbackRequest} from './feedback.mjs';
+import {reservations} from './write-reservations.mjs';
+const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
@@ -41,15 +43,46 @@ export async function dispatch(p,name,args){
       return {...row,expectedUsername,username,actor,verified,session,message,browserVersion};}
     catch(error){return {...row,verified:false,message:error.message};}
   }));
-  if(name==='mdy_batch')return multi(args,resolve,{check});
+  if(name==='mdy_batch')return multi(args,resolve,{check,ledger});
   const domain=domains.find(t=>t.name===name);
   if(domain){const request=domainRequest(domain,args);if(request.schema)return request.schema;
     return call(await checked(args.accountId),request.wire,request.args);}
   const wire={mdy_connection:'xutu_status',mdy_login:'xutu_login',mdy_receipt:'xutu_result'}[name];
   if(!wire)throw Error('未知工具');
   const {accountId,...params}=args;
-  const result=await call(resolve(accountId),wire,params);
-  if(name==='mdy_receipt'&&result.status==='completed'&&!['status','login'].includes(result.kind))await checked(accountId);
+  const cfg=resolve(accountId),selected=accountId??list()[0];
+  async function reconcile(reserved,verified=false){
+    const deadline=Date.now()+8000;
+    if(!verified)await check(cfg,selected,deadline);
+    const q=domainRequest(domains.find(t=>t.name==='mdy_system'),{op:'system.status',params:{requestId:reserved.requestId}});
+    const {jobId}=await call(cfg,q.wire,q.args,Math.max(1,deadline-Date.now()));
+    const readback=await observeReceipt(cfg,jobId,deadline);
+    const step=readback.result?.steps?.[0],original=step?.data;
+    const historyResolved=step?.historyReconciledRequestId===reserved.requestId;
+    const settled=historyResolved||original?.requestId===reserved.requestId;
+    const protectionReleased=settled&&ledger.settle(selected,{id:params.jobId,kind:'execute',status:'completed',result:original,historyResolved});
+    return {requestId:reserved.requestId,localLookupJobId:jobId,localLookupStatus:readback.status,protectionReleased};
+  }
+  let result;
+  try{result=await call(cfg,wire,params);}
+  catch(error){
+    if(name!=='mdy_receipt'||error.code!=='MCP_TOOL_REJECTED'||!error.message.startsWith('任务不存在'))throw error;
+    const reserved=ledger.find(selected,params.jobId);
+    if(!reserved?.requestId)throw error;
+    return {id:params.jobId,requestId:reserved.requestId,status:'relay_receipt_lost',...await reconcile(reserved),
+      next:'只读核对原 requestId 和网站现状；仅本机日志明确最终结果时解除协调保护，不重发。'};
+  }
+  if(name==='mdy_receipt'&&result.status==='completed'&&!['status','login'].includes(result.kind)){
+    await checked(accountId);
+    if(result.kind==='execute'&&result.result&&!ledger.settle(selected,result)){
+      const reserved=ledger.find(selected,params.jobId);
+      if(reserved?.requestId){
+        // Keep the original receipt even if the secondary reconciliation read is unavailable.
+        try{return {...result,reconciliation:await reconcile(reserved,true)};}
+        catch{return {...result,reconciliation:{requestId:reserved.requestId,protectionReleased:false}};}
+      }
+    }
+  }
   return result;
 }
 export async function serve(id){

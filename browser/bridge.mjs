@@ -9,7 +9,7 @@ export function direct(preview) {
 }
 export function writeStatus(result){
   const steps=result?.steps;
-  if(result?.outcome==='not_executed'||steps?.length&&steps.every(s=>s.outcome==='not_executed'||s.status==='skipped'))return 'not_executed';
+  if(result?.outcome==='not_executed'||Array.isArray(steps)&&steps.some(s=>s.outcome==='not_executed')&&steps.every(s=>s.outcome==='not_executed'||s.status==='skipped'))return 'not_executed';
   if(!Array.isArray(steps)||!steps.length||steps.some(s=>s.outcome==='unconfirmed'))return 'unconfirmed';
   if(result.status!=='success')return result.status||'unconfirmed';
   if(steps.some(s=>s.status!=='success'||s.serverVerified!==true))return 'unconfirmed';
@@ -20,12 +20,12 @@ export async function loadPreview(cfg,id,deadline,invoke=call){
   if(entry.status!=='completed'||entry.result?.previewJobId!==id)throw Error('预览尚未成功');
   return entry.result;
 }
-export async function executePreview(cfg,preview,{approval,allowReview=false,deadline=Date.now()+8500,invoke=call}={}){
+export async function executePreview(cfg,preview,{approval,allowReview=false,deadline=Date.now()+8500,invoke=call,executionId=randomUUID()}={}){
   const id=preview.previewJobId,requestId=preview.command?.requestId;
   const base={preview:id,requestId};
   if(!allowReview&&!direct(preview))return {...base,status:'skipped',reason:'该预览无法确认可直接保存'};
   if(Date.now()>=deadline)return {...base,status:'not_started',reason:'本次等待预算已用完，未发送此执行请求'};
-  let jobId=randomUUID(),ticketStatus;
+  let jobId=executionId,ticketStatus;
   try{
     const ticket=await invoke(cfg,'xutu_execute',{previewJobId:id,approval,jobId},Math.max(1,deadline-Date.now()));
     jobId=ticket.jobId;ticketStatus=ticket.status;

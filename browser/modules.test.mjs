@@ -5,6 +5,10 @@ import {multi} from './modules/multi.mjs';
 import {address,highlights} from './desktop/navigation.mjs';
 import {choose} from './updates.mjs';
 import {settings} from './common.mjs';
+import {reservations} from './modules/write-reservations.mjs';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 test('address bar supports ordinary sites, prevents privileged navigation, and summarizes three release notes',()=>{
  assert.equal(address('example.org/path'),'https://example.org/path');assert.equal(address('http://localhost:5234'),'http://localhost:5234/');
  for(const url of ['javascript:alert(1)','file:///C:/','https://user:pass@example.com'])assert.throws(()=>address(url));
@@ -47,6 +51,29 @@ test('pending/unknown block only dependency or account uncertainty; deterministi
  });
  assert.deepEqual(result.results.map(r=>r.status),['pending','blocked','not_executed','dispatched','blocked','success','interrupted']);
  assert.deepEqual(result.unprocessed,[items[1],items[4]]);
+});
+test('later batch in another process keeps the same task reserved until its owner gets a final receipt',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mdy-write-ledger-test-'));
+ try{
+  const first=reservations(dir),writes=[];
+  const a=item('a','first'),b=item('b','second'),c=item('b','third'),same='opaque-task';
+  const load=async(_cfg,id)=>preview(id,id==='third'?'independent':same);
+  const execute=async(_cfg,p,options)=>{writes.push(p.previewJobId);return {status:p.previewJobId==='first'?'dispatched':'success',jobId:options.executionId};};
+  const run=(items,ledger)=>multi({items,approval:'1'},id=>id,{load,execute,ledger});
+  const job=(await run([a],first)).results[0];assert.equal(job.status,'dispatched');
+  assert.doesNotMatch(readFileSync(join(dir,'reservations.json'),'utf8'),/opaque-task/);
+  const next=reservations(dir);
+  const final={id:job.jobId,kind:'execute',status:'completed',result:{status:'success',steps:[{status:'success',serverVerified:true}]}};
+  next.settle('b',final); // A different account never removes the row.
+  next.settle('a',{...final,result:{status:'failed',outcome:'unconfirmed'}});
+  const follow=await run([b,c],next);
+  assert.deepEqual(follow.results.map(r=>r.status),['blocked','success']);
+  assert.deepEqual(writes,['first','third']);
+  assert.ok(next.find('a',job.jobId));
+  next.settle('a',final);next.settle('a',final);
+  assert.equal((await run([b],next)).results[0].status,'success');
+  assert.deepEqual(writes,['first','third','second']);
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test('single installer release keeps the small automatic update scoped to the official source tag',()=>{

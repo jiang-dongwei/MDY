@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {loadPreview,executePreview} from '../bridge.mjs';
 import {object,text} from './domains.mjs';
 
@@ -37,7 +38,7 @@ export function conflictKeys(preview){
 const clashes=(left,right)=>left.includes('*')||right.includes('*')||left.some(key=>right.includes(key));
 const uncertain=new Set(['queued','dispatched','receipt_unavailable','unconfirmed','partially_executed','partial_success']);
 
-export async function multi(args,resolve,{check=async()=>{},load=loadPreview,execute=executePreview,ms=budgetMs}={}){
+export async function multi(args,resolve,{check=async()=>{},load=loadPreview,execute=executePreview,ms=budgetMs,ledger}={}){
   if(!Array.isArray(args.items)||!args.items.length||args.items.length>30||typeof args.approval!=='string'||!args.approval.trim()||
     (args.allowReview!==undefined&&typeof args.allowReview!=='boolean'))throw Error('需要 1 至 30 条预览和本次确认');
   const seen=new Set(),accounts=new Map();
@@ -77,7 +78,23 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,exe
       if(active.size>=parallelism||[...active.keys()].some(other=>other.item.accountId===row.item.accountId||clashes(other.keys,row.keys)))continue;
       if(rows.slice(0,rows.indexOf(row)).some(other=>!other.result&&other.keys&&(other.item.accountId===row.item.accountId||clashes(other.keys,row.keys))))continue;
       const {cfg}=accounts.get(row.item.accountId);
-      active.set(row,Promise.resolve().then(()=>execute(cfg,row.preview,{approval:args.approval,allowReview:args.allowReview??false,deadline}))
+      const executionId=randomUUID(),accountId=row.item.accountId,requestId=row.preview.command?.requestId;
+      const useLedger=row.preview.command?.steps?.[0]?.op==='history.resolvePending'?null:ledger;
+      active.set(row,Promise.resolve().then(async()=>{
+        try{resolve(accountId);}catch(error){return {status:'not_started',reason:error.message};}
+        let blocked;
+        try{blocked=useLedger?.reserve({accountId,jobId:executionId,requestId,keys:row.keys});}
+        catch(error){return {status:'not_started',reason:error.message};}
+        if(blocked)return {status:'blocked',...(blocked.accountId===accountId?{blockedBy:{jobId:blocked.jobId,requestId:blocked.requestId}}:{}),reason:'此目标或账号还有未核对的工作区写入；未发送本项'};
+        const result=await execute(cfg,row.preview,{approval:args.approval,allowReview:args.allowReview??false,deadline,executionId});
+        if(useLedger){
+          try{
+            if(['success','skipped','not_started','not_executed','interrupted','pending'].includes(result.status))useLedger.release(accountId,executionId);
+            else if(result.jobId&&result.jobId!==executionId){useLedger.swap(accountId,executionId,result.jobId);}
+          }catch(error){return {...result,coordinationWarning:error.message};}
+        }
+        return result;
+      })
         .then(result=>{row.result=result;},error=>{row.result={status:'unconfirmed',requestId:row.preview.command?.requestId,reason:error.message};})
         .finally(()=>active.delete(row)));
     }

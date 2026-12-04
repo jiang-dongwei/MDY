@@ -45,7 +45,7 @@ cards.set('guide',async()=>{
   }else{
     note('复制：打开目标计划站网页，点侧栏「复制」。看到「网页 DOM 已复制」后，可用 Ctrl+V 粘贴完整网页 HTML。');
     note('偏好：保存个人习惯。开启 GitHub 同步后，内容会出现在公开 Issue。');
-    note('下载：从网页下载文件，无需 MCP；侧栏「下载」可查看进度和保存位置。');
+    note('下载：从网页下载文件，无需 MCP；地址栏旁的「下载」可查看进度和保存位置。');
     note('反馈：可预览后提交到公开 GitHub Issue。自动报告默认开启，未授权 GitHub 反馈不会发送。');
     note('AI 工具：mdy_feedback 提交反馈，mdy_site → site.permissions 核对权限，mdy_receipt 用原任务编号查回执。');
     note('设置：更换配色、隐藏旧计划栏。');

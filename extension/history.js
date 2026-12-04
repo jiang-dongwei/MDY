@@ -18,6 +18,10 @@ export class HistoryManager {
  async key(actor){return 'history:'+await accountKey(actor);}
  async state(actor){return await this.store.get(await this.key(actor))||{schema:1,entries:[],cursor:0,expected:{},pending:null};}
  async save(actor,state){await this.store.set(await this.key(actor),state);}
+ async settled(actor,id){
+  const state=await this.state(actor);
+  return state.lastUnconfirmed?.requestId===id&&state.pending?.requestId!==id&&state.partial?.requestId!==id;
+ }
  async protectStep(step,prepared){
   if(!prepared||!isBusinessWrite(step)||!step.target||step.op==='plan.copy')return step;
   const id=await new ApiAdapter(this.request).resolve(step.target),basis=prepared.latest?.[id]||prepared.before[id];
