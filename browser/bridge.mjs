@@ -11,8 +11,9 @@ export function writeStatus(result){
   const steps=result?.steps;
   if(result?.outcome==='not_executed'||Array.isArray(steps)&&steps.some(s=>s.outcome==='not_executed')&&steps.every(s=>s.outcome==='not_executed'||s.status==='skipped'))return 'not_executed';
   if(!Array.isArray(steps)||!steps.length||steps.some(s=>s.outcome==='unconfirmed'))return 'unconfirmed';
-  if(result.status!=='success')return result.status||'unconfirmed';
+  if(result.status!=='success')return ['partial_success','partial_undo','partial_redo','partially_executed'].includes(result.status)?result.status:'unconfirmed';
   if(steps.some(s=>s.status!=='success'||s.serverVerified!==true))return 'unconfirmed';
+  if(steps.every(s=>s.noChange===true))return 'no_change';
   return steps.some(s=>s.data?.status==='pending'||s.data?.record?.status==='pending'||s.websiteState?.reviewStatus==='submitted')?'pending':'success';
 }
 export async function loadPreview(cfg,id,deadline,invoke=call){
@@ -20,9 +21,26 @@ export async function loadPreview(cfg,id,deadline,invoke=call){
   if(entry.status!=='completed'||entry.result?.previewJobId!==id)throw Error('预览尚未成功');
   return entry.result;
 }
-export async function executePreview(cfg,preview,{approval,allowReview=false,deadline=Date.now()+8500,invoke=call,executionId=randomUUID()}={}){
+export async function loadPreviewBatch(cfg,ids,deadline,invoke=call){
+  try{
+    return await invoke(cfg,'xutu_preview_views',{previewJobIds:ids},Math.max(1,deadline-Date.now()));
+  }catch(error){
+    // A newly updated MCP worker may encounter an older, still-open account window.
+    // Fallback only on the explicit unsupported tool response; never fallback on writes.
+    if(error.code!=='MCP_TOOL_REJECTED'||error.message!=='未知工具')throw error;
+    const rows=[];
+    for(const id of ids){
+      if(Date.now()>=deadline){rows.push({id,status:'not_started'});continue;}
+      try{rows.push({id,status:'completed',preview:await loadPreview(cfg,id,deadline,invoke)});}
+      catch(error){rows.push({id,status:'unavailable',reason:error.message});}
+    }
+    return rows;
+  }
+}
+export async function executePreview(cfg,preview,{approval,allowReview=false,deadline=Date.now()+8500,invoke=call,executionId=randomUUID(),wait=false}={}){
   const id=preview.previewJobId,requestId=preview.command?.requestId;
   const base={preview:id,requestId};
+  if(preview?.result?.steps?.[0]?.data?.permission?.decision==='denied')return {...base,status:'skipped',reason:'网站预览显示当前账号无此权限；未发送执行'};
   if(!allowReview&&!direct(preview))return {...base,status:'skipped',reason:'该预览无法确认可直接保存'};
   if(Date.now()>=deadline)return {...base,status:'not_started',reason:'本次等待预算已用完，未发送此执行请求'};
   let jobId=executionId,ticketStatus;
@@ -33,7 +51,7 @@ export async function executePreview(cfg,preview,{approval,allowReview=false,dea
     if(error.code==='MCP_TOOL_REJECTED')return {...base,status:'interrupted',reason:error.message};
     return {...base,jobId,status:'receipt_unavailable',reason:error.message,next:'查询原 jobId 或 requestId；不要重新提交'};
   }
-  const actual=await observeReceipt(cfg,jobId,deadline,invoke);
+  const actual=await observeReceipt(cfg,jobId,deadline,invoke,wait);
   if(actual.status==='completed'){
     const status=writeStatus(actual.result);
     return {...base,jobId,status,result:actual.result,...(status==='unconfirmed'?{next:'查询原 requestId 及网站现状，不要重新提交'}:{})};

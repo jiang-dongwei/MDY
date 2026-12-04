@@ -63,6 +63,21 @@ version = installer.name.removeprefix('MDY-Plan-Browser-').removesuffix('-win-x6
 personal = root / "personal-preferences.json"
 personal.write_text(json.dumps({"text":"保留我的数字回复","share":False,"revision":7,"repository":"jiang-dongwei/MDY","sync":"仅本机"},ensure_ascii=False),encoding="utf-8")
 personal_before = personal.read_bytes()
+legacy = root / 'feedback' / 'jiang-dongwei' / 'MDY'
+legacy.mkdir(parents=True)
+now = int(time.time() * 1000)
+signal = {'group':'records','category':'readback-mismatch','version':'0.9.10','count':2,'last':now}
+signal_id = hashlib.sha256(b'["records","readback-mismatch","0.9.10"]').hexdigest()
+legacy_state = {'auto':{'enabled':True,'authorization':'token','completed':10,'signals':{signal_id:signal}},
+                'drafts':{'fixture-only':{'title':'Pending offline QA','body':'Must remain local and unchanged','status':'prepared'}}}
+(legacy / 'state.json').write_text(json.dumps(legacy_state),encoding='utf-8')
+(legacy / 'auth.json').write_text('{"sealed":"offline-fixture-not-a-credential"}',encoding='utf-8')
+legacy_before = {p.name:p.read_bytes() for p in legacy.iterdir()}
+
+
+def assert_legacy_untouched():
+    assert {p.name:p.read_bytes() for p in legacy.iterdir()} == legacy_before
+
 current_dir = root / "versions" / version
 if args.previous_installer:
     old = installed
@@ -243,21 +258,55 @@ probe = r"""
     }
 """
 candidate_probe = r"""
-    const original=await actions('feedback',{action:'status'});
-    const flagFile=path.join(home,'feedback-smoke.json');
-    if(!fs.existsSync(flagFile)){
-      if(!original.enabled||original.authorization!==null||original.status!=='auth_required')throw Error('Unexpected unconfigured feedback state');
-      await actions('feedbackToggle',false);
-      save(path.join(home,'workspace-access.json'),{ids:[p.id]});
-      const loggedOut=await actions('connectSession',p.id);
-      if(loggedOut.verified||loggedOut.session!=='logged_out')throw Error('Expected saved account without site session');
-      const verified=await actions('connectLogin',p.id);
-      if(!verified.verified||verified.username!=='offline-qa-b'||verified.actor!=='QA offline-qa-b')throw Error('Saved-account login was not read back');
-      save(flagFile,{stage:1,authorized:original.authorization,disabled:!(await actions('feedback',{action:'status'})).enabled,loggedOut:loggedOut.session,verified:verified.verified});
-    }else{
-      if(original.enabled||original.status!=='disabled')throw Error('Feedback opt-out did not survive restart');
-      save(flagFile,{...read(flagFile),stage:2});
+    const flagFile=path.join(home,'candidate-smoke.json');
+    if(win.isVisible())throw Error('QA window is visible');
+    const chrome=await win.webContents.executeJavaScript(`(() => {
+      const rail=document.querySelector('#rail');
+      return {width:rail.getBoundingClientRect().width,controls:[...rail.querySelectorAll('button')].map(b=>b.dataset.op)};
+    })()`);
+    if(chrome.width!==52||chrome.controls.join()!=='connect,accounts,preferences,copyDom,guide,updates,settings,github')throw Error('Unexpected rail controls');
+    for(const [op,val] of [['feedback',{action:'status'}],['feedbackToggle',true],['panel','feedback']]){
+      await win.webContents.executeJavaScript('window.desk.action('+JSON.stringify(op)+','+JSON.stringify(val)+').then(()=>false,()=>true)').then(denied=>{
+        if(!denied)throw Error('Removed IPC is still callable');
+      });
     }
+    openPanel('guide',false);
+    await panel.webContents.executeJavaScript('guideSection="功能";show("guide")');
+    if(await panel.webContents.executeJavaScript('/反馈|上报|mdy_feedback/.test(document.querySelector("#body").textContent)'))throw Error('Retired guide text');
+    openPanel('preferences',false);
+    await panel.webContents.executeJavaScript('show("preferences")');
+    if(!await panel.webContents.executeJavaScript('document.querySelector("#body textarea").value==="保留我的数字回复"&&!document.querySelector("#body input[type=checkbox]").checked'))throw Error('Preference editor or saved choice lost');
+    hidePanel();
+    save(path.join(home,'workspace-access.json'),{ids:[p.id]});
+    const loggedOut=await actions('connectSession',p.id);
+    if(loggedOut.verified||loggedOut.session!=='logged_out')throw Error('Expected saved account without site session');
+    const verified=await actions('connectLogin',p.id);
+    if(!verified.verified||verified.username!=='offline-qa-b'||verified.actor!=='QA offline-qa-b')throw Error('Saved-account login was not read back');
+    save(flagFile,{stage:fs.existsSync(flagFile)?2:1,loggedOut:loggedOut.session,verified:verified.verified});
+"""
+offline_guard = r"""
+  if(qa){
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=async (address,options)=>{
+      const url=new URL(address.url||address);
+      if(url.hostname==='127.0.0.1')return originalFetch(address,options);
+      if(options?.method&&options.method!=='GET'||/\/issues\b|\/v1\/feedback\b/.test(url.pathname)){
+        save(path.join(home,'unexpected-network.json'),{method:options?.method||'GET',host:url.hostname});
+        throw Error('Unexpected offline network request');
+      }
+      return new Response('',{status:503});
+    };
+    const legacyRoot=path.join(home,'feedback').toLowerCase();
+    for(const method of ['existsSync','readFileSync','openSync','statSync','readdirSync']){
+      const original=fs[method];fs[method]=function(file,...rest){
+        if(typeof file==='string'&&path.resolve(file).toLowerCase().startsWith(legacyRoot)){
+          save(path.join(home,'unexpected-legacy-access.json'),{method});
+          throw Error('Legacy feedback state must not be accessed');
+        }
+        return original.call(this,file,...rest);
+      };
+    }
+  }
 """
 login_fixture = r"""
   if(qa){
@@ -280,8 +329,8 @@ for before, after in [
     ("clipboard.writeText(guidePhrases[value]);", "qaClipboard=guidePhrases[value];"),
     ("clipboard.writeText(html);", "qaClipboard=html;"),
     ("  win=new BrowserWindow(", login_fixture+"  win=new BrowserWindow("),
-    ("release=await checkUpdates();", "release=await checkUpdates(undefined,async()=>Response.json([" + json.dumps(release) + "]));"),
-    ("download(release,path.join(home,'downloads'))", "download(release,path.join(home,'downloads'),async()=>new Response((await import('node:stream')).Readable.toWeb(fs.createReadStream(" + json.dumps(str(component)) + "))))"),
+    ("release=await checkUpdates();", "release=await checkUpdates(undefined,async url=>url==='https://raw.githubusercontent.com/jiang-dongwei/MDY/main/browser/distribution/release.json'?Response.json(" + json.dumps(release) + "):new Response('',{status:403}));"),
+    ("download(release,path.join(home,'downloads'))", "download(release,path.join(home,'downloads'),async url=>{if(url!==" + json.dumps('https://raw.githubusercontent.com/jiang-dongwei/MDY/'+tag+'/browser/distribution/windows-update.exe') + ")throw Error('Unexpected component URL');return new Response((await import('node:stream')).Readable.toWeb(fs.createReadStream(" + json.dumps(str(component)) + ")));})"),
     ("spawn(file,['--update','--wait-pid'", "spawn(file,['--test-install','--update','--wait-pid'"),
     ("await evaluate();", "await evaluate();" + probe),
 ]:
@@ -289,13 +338,20 @@ for before, after in [
     source = source.replace(before, after)
 main_file.write_text(source, encoding="utf-8")
 gateway = subprocess.Popen([root / "CodexBridge.exe","--mcp","workspace"],env=env,creationflags=flags,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8")
-def request(method,seq):
-    gateway.stdin.write(json.dumps({"jsonrpc":"2.0","id":seq,"method":method})+"\n")
+def request(method,seq,params=None):
+    gateway.stdin.write(json.dumps({"jsonrpc":"2.0","id":seq,"method":method,**({"params":params} if params else {})})+"\n")
     gateway.stdin.flush()
     for line in gateway.stdout:
         reply=json.loads(line)
+        if reply.get('method')=='notifications/tools/list_changed': tool_changes.append(reply)
         if reply.get("id")==seq: return reply["result"]
     raise RuntimeError("Stable MCP exited")
+
+def request_tool(name, arguments, seq):
+    response=request('tools/call',seq,{'name':name,'arguments':arguments})
+    assert not response.get('isError'), response
+    return json.loads(response['content'][0]['text'])
+tool_changes=[]
 assert request("initialize",1)["serverInfo"]["version"] == old
 old_tools = {t['name']:t for t in request('tools/list',11)['tools']}
 codex_before=(Path(env['CODEX_HOME'])/'config.toml').read_bytes()
@@ -310,15 +366,29 @@ try:
     if (profile / "last-error.json").exists():
         raise RuntimeError(read(profile / "last-error.json"))
     child.wait(15)
-    init=request("initialize",2)
-    assert init["serverInfo"]["version"] == version and "保留我的数字回复" in init["instructions"]
     assert personal.read_bytes()==personal_before
     new_tools = {t['name']:t for t in request('tools/list',3)['tools']}
-    assert {'mdy_batch','mdy_receipt','mdy_feedback'}.issubset(new_tools), sorted(new_tools)
+    # The original transport remains open. Check both the refresh and a stale client's explicit old call before re-initializing.
+    for i in range(50):
+        if tool_changes: break
+        time.sleep(0.1)
+        request('ping',100+i)
+    assert tool_changes, 'Hot update did not notify original MCP connection'
+    assert {'mdy_read_batch','mdy_batch','mdy_receipt','mdy_preferences'}.issubset(new_tools), sorted(new_tools)
+    assert 'mdy_feedback' not in new_tools
+    retired=request('tools/call',200,{'name':'mdy_feedback','arguments':{'action':'submit','draftId':'fixture-only','approval':'1'}})
+    assert retired.get('isError') and '未知工具' in retired['content'][0]['text'], retired
+    init=request("initialize",2)
+    assert init["serverInfo"]["version"] == version and "保留我的数字回复" in init["instructions"]
+    prefs=request_tool('mdy_preferences',{'action':'read'},201)
+    assert prefs['text']=='保留我的数字回复' and prefs['revision']==7 and not prefs['share'], prefs
+    assert_legacy_untouched()
     assert 'site.permissions' in new_tools['mdy_site']['inputSchema']['properties']['op']['enum']
     if args.previous_installer:
-        assert 'mdy_feedback' not in old_tools
-        assert 'site.permissions' not in old_tools['mdy_site']['inputSchema']['properties']['op']['enum']
+        assert 'mdy_read_batch' not in old_tools
+        if old == '0.9.10':
+            assert {'mdy_batch','mdy_receipt','mdy_feedback'}.issubset(old_tools)
+            assert 'site.permissions' in old_tools['mdy_site']['inputSchema']['properties']['op']['enum']
         assert b'mdy-workspace' in codex_before
     assert (root / "previous").read_text().strip() == old
     assert read(profile / "profile.json") == profile_before
@@ -334,6 +404,7 @@ old_pid=child.pid
 try:
     wait_for(lambda: (profile / "qa-ui.json").exists() and read(profile / "qa-ui.json").get("version")==version and read(profile / "qa-ui.json").get("pid")!=old_pid)
     assert not read(profile / "qa-ui.json")["visible"]
+    assert read(profile / 'qa-ui.json')['controls']==['connect','accounts','preferences','copyDom','guide','updates','settings','github']
     status = json.loads(run(current_dir / "runtime/node.exe", current_dir / "browser/cli.mjs", "status", account).stdout)
     assert status.get("ok", True) and ("5.4.0" in str(status) or status.get("status")), status
     print("Installed browser relaunch and status:", status, flush=True)
@@ -345,29 +416,50 @@ if args.previous_installer:
     candidate_main=current_dir/'browser/desktop/main.mjs'
     source=candidate_main.read_text(encoding='utf-8')
     test_login=login_fixture.replace("let username='wrong-fixture';", "let username='';").replace(
-        "if(url.pathname.startsWith('/api/'))return Response.json", "if(url.pathname==='/api/session'&&!username)return Response.json({}, {status:401});\n      if(url.pathname.startsWith('/api/'))return Response.json")
+        "if(url.pathname.startsWith('/api/'))return Response.json", """if(url.pathname==='/api/session'&&!username)return Response.json({}, {status:401});
+      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/records/list-summary')return Response.json({}, {status:503});
+      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/records/project-todos')return Response.json({rows:[{projectId:'fixture'}]});
+      if(url.pathname.startsWith('/api/'))return Response.json""")
     assert source.count('  win=new BrowserWindow(')==1 and source.count('await evaluate();')==1
-    candidate_main.write_text(source.replace('  win=new BrowserWindow(',test_login+'  win=new BrowserWindow(').replace('await evaluate();','await evaluate();'+candidate_probe),encoding='utf-8')
-    proof=root/'feedback-smoke.json'
+    candidate_main.write_text(source.replace('  win=new BrowserWindow(',test_login+'  win=new BrowserWindow(')
+        .replace('boot().catch(e=>',offline_guard+'\nboot().catch(e=>').replace('await evaluate();','await evaluate();'+candidate_probe),encoding='utf-8')
+    proof=root/'candidate-smoke.json'
     for stage in [1,2]:
         (profile/'qa-close').unlink(missing_ok=True)
         child=hidden(current_dir,account)
         try:
             wait_for(lambda: (proof.exists() and read(proof).get('stage')==stage) or child.poll() is not None)
             assert proof.exists() and read(proof).get('stage')==stage,read(profile/'last-error.json')
+            if stage == 1:
+                ticket=request_tool('mdy_read_batch',{'accountId':account,'items':[{'op':'records.projectTodos'},{'op':'records.listSummary'},{'op':'site.session'}]},20)
+                for seq in range(21,51):
+                    result=request_tool('mdy_receipt',{'accountId':account,'jobId':ticket['jobId']},seq)
+                    if result['status']=='completed': break
+                    time.sleep(0.1)
+                assert result['id']==ticket['jobId'] and result['status']=='completed', result
+                steps=result['result']['steps']
+                assert result['result']['status']=='partial_success' and [s['status'] for s in steps]==['success','failed','success'], result
+                assert steps[0]['data']['rows'][0]['projectId']=='fixture' and steps[2]['data']['username']=='offline-qa-b', result
+                assert steps[0]['serverVerified'] and steps[2]['serverVerified'], result
+                print('Stable installed MCP returned the original read-batch receipt and isolated the injected read failure.',flush=True)
+                # Cover at least one interval of the retired 15-second reporter without sending any live traffic.
+                time.sleep(16)
         finally:
             (profile/'qa-close').touch()
             child.wait(12)
         assert child.returncode==0
-    assert read(proof)=={'stage':2,'authorized':None,'disabled':True,'loggedOut':'logged_out','verified':True}
+        assert_legacy_untouched()
+        assert not (root/'unexpected-legacy-access.json').exists() and not (root/'unexpected-network.json').exists()
+    assert read(proof)=={'stage':2,'loggedOut':'logged_out','verified':True}
     assert personal.read_bytes()==personal_before
-    print('Hidden candidate feedback defaults/opt-out restart and saved-account login readback verified.',flush=True)
+    print('Hidden candidate rejects retired UI/IPC, ignores seeded legacy queue, and retains preferences and login.',flush=True)
 run(root / "MDYPlan.exe", "--rollback", "--qa-no-launch")
 assert (root / "current").read_text().strip() == old and (root / "previous").read_text().strip() == version
 assert read(profile / "profile.json") == profile_before
 assert request("initialize",4)["serverInfo"]["version"] == old
 assert {t['name'] for t in request('tools/list',5)['tools']} == set(old_tools)
 assert personal.read_bytes()==personal_before
+assert_legacy_untouched()
 assert (Path(env['CODEX_HOME'])/'config.toml').read_bytes()==codex_before
 gateway.stdin.close()
 gateway.wait(10)
@@ -375,5 +467,7 @@ edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedg
 for source,name,width,height in [('guide.html','使用说明.png',332,455),('settings.html','配色.png',332,455),('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
     run(edge,'--headless','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
 (evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
+    "更新来源": "隔离夹具：正式备用地址路径、模拟 API 403、本地组件校验；未测试线上传播", "MCP": "原连接收到工具列表变化；批读可发现；旧反馈调用被拒；回滚仅检查旧工具集合，未启动旧浏览器",
+    "旧反馈待发数据": "保留原字节；候选两次启动无读取和发送" if args.previous_installer else "保留原字节",
     "窗口隐藏": True, "账号保留": True, "组件包SHA256": sha, "更新面板": read(root / "update-proof.json")}, ensure_ascii=False, indent=2), encoding="utf-8")
 print("Rollback and profile persistence verified.", flush=True)

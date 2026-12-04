@@ -49,7 +49,7 @@ export function reservations(folder=path.join(home,'workspace-writes')){
   });},
   settle(accountId,receipt){
    if(receipt.status!=='completed'||receipt.kind!=='execute'||!receipt.result)return false;
-   if(!['success','pending','not_executed'].includes(writeStatus(receipt.result))&&receipt.historyResolved!==true)return false;
+   if(!['success','no_change','pending','not_executed'].includes(writeStatus(receipt.result))&&receipt.historyResolved!==true)return false;
    this.release(accountId,receipt.id);return true;
   },
   find(accountId,jobId){return change(rows=>({value:rows.find(row=>row.accountId===accountId&&row.jobId===jobId)}));}

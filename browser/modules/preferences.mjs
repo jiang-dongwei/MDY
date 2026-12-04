@@ -59,7 +59,7 @@ export async function syncPreferences(api){
       const rows=await api('GET',resource+'?state=all&per_page=100&creator='+encodeURIComponent(user.login)+'&page='+page);
       number=rows.find(r=>!r.pull_request&&r.body?.startsWith(marker))?.number;if(rows.length<100)break;
     }}
-    const r=number?await api('PATCH',resource+'/'+number,{body}):await api('POST',resource,{title:'使用偏好反馈',body});
+    const r=number?await api('PATCH',resource+'/'+number,{body}):await api('POST',resource,{title:'MDY 使用偏好',body});
     if(!Number.isInteger(r.number)||r.body!==body)throw Error('回读未匹配');number=r.number;result='已同步';
   }catch(e){result=e.message==='需要登录 GitHub'?'待登录 GitHub':'待重试';}
   await modify(s=>{if(s.lease!==lease)return;if(number)s.issue=number;s.sync=!s.share?'仅本机':s.revision===snap.revision?result:'等待同步';delete s.lease;delete s.until;});

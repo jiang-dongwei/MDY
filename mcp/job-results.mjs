@@ -43,3 +43,25 @@ export function makeRoom(jobs, now) {
   }
   throw Error('任务缓存已满，请先核对已有请求。');
 }
+
+// The browser scheduler only needs the stored command and the preview's decision
+// inputs. The complete user-visible preview remains available by its original ID.
+export function previewViews(jobs,ids){
+  if(!Array.isArray(ids)||!ids.length||ids.length>30||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!id||id.length>120))
+    throw Error('需要 1 至 30 个不同的预览编号');
+  return ids.map(id=>{
+    const job=jobs.get(id),preview=job?.result;
+    if(job?.kind!=='preview'||job.status!=='completed'||preview?.previewJobId!==id||preview.result?.status!=='success'||preview.command?.steps?.length!==1)
+      return {id,status:'unavailable'};
+    const {op,params,target}=preview.command.steps[0],data=preview.result.steps?.[0]?.data;
+    const selected=Object.fromEntries(['taskId','planId','action','kind','targetId','number','projectId'].filter(k=>Object.hasOwn(params??{},k)).map(k=>[k,params[k]]));
+    // Keep the projection in sync with direct() and conflictKeys(). Never infer permission.
+    if(params?.direct!==undefined)selected.direct=params.direct;
+    if(params?.payload)selected.payload={projectId:params.payload.projectId,referenceNumber:params.payload.referenceNumber};
+    if(params?.before)selected.before={projectId:params.before.projectId,projectPlanId:params.before.projectPlanId,planId:params.before.planId,nodeSelectionNeedsReview:params.before.nodeSelectionNeedsReview};
+    const before=data?.before;
+    return {id,status:'completed',preview:{previewJobId:id,command:{requestId:preview.command.requestId,steps:[{op,target:target&&{id:target.id},params:selected}]},
+      result:{status:'success',steps:[{data:{permission:data?.permission?{decision:data.permission.decision}:undefined,expectedStatus:data?.expectedStatus,
+        ...(op==='records.review'&&before?{before:{target_id:before.target_id,targetId:before.targetId,kind:before.kind,payload:{planId:before.payload?.planId,projectId:before.payload?.projectId}}}:{})}}]}}};
+  });
+}

@@ -205,6 +205,7 @@ const mcpBridge = startMcpBridge({
  storage: bridgeStorage,
  resolveTarget: mcpPlanTarget,
  schedule:setTimeout,
+ desktopWait:globalThis.mdyDesktopIdentity?.waitForJobs===true,
  hasPermission: () => chrome.permissions.contains({origins:['http://127.0.0.1/*']}),
  browserStatus: async (target, login) => {
   const {enabled: autoLoginEnabled} = await autoLogin.status();

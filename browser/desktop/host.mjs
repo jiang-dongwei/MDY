@@ -47,7 +47,7 @@ export async function attachTerminal(p,conn,views,getActive,select,create,identi
       return [{result:await run(target.tabId,'return ('+func.toString()+')(...'+JSON.stringify(args)+');',where==='MAIN')}];
     }}
   };
-  globalThis.mdyDesktopIdentity={...identity,browserVersion:settings.version};
+  globalThis.mdyDesktopIdentity={...identity,browserVersion:settings.version,waitForJobs:true};
   globalThis.chrome=chrome;globalThis.mdyDesktopPrivateStore=privateStore;
   await import('../../extension/background.js');
   const timer=setInterval(()=>alarms.emit({name:'xutu-mcp'}),30000);timer.unref();

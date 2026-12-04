@@ -37,7 +37,8 @@ def stdio(id):
     rows=[json.loads(line) for line in cp.stdout.splitlines()]
     assert len(rows)==3,(cp.returncode,cp.stderr,cp.stdout)
     tools=[t['name'] for t in rows[1]['result']['tools']]
-    assert all(t in tools for t in ['mdy_plan','mdy_connection','mdy_graph','mdy_receipt','mdy_login','mdy_workflow','mdy_preferences','mdy_batch','mdy_accounts'])
+    assert all(t in tools for t in ['mdy_plan','mdy_connection','mdy_graph','mdy_receipt','mdy_login','mdy_workflow','mdy_preferences','mdy_batch','mdy_read_batch','mdy_accounts'])
+    assert 'mdy_feedback' not in tools
     return tools
 children=[]
 try:
@@ -62,7 +63,7 @@ try:
         print('hidden Chromium + relay receipt',status,flush=True)
         assert status.get('extensionVersion')=='5.4.0' and status.get('bridge')=='connected'
         ui=json.loads((root/'profiles'/a['id']/'qa-ui.json').read_text())
-        assert ui['width']==52 and ui['address'] and ui['tabs'] and not ui['visible'] and ui['native'] and ui['controls']==['connect','accounts','preferences','copyDom','guide','feedback','updates','settings','github'],ui
+        assert ui['width']==52 and ui['address'] and ui['tabs'] and not ui['visible'] and ui['native'] and ui['controls']==['connect','accounts','preferences','copyDom','guide','updates','settings','github'],ui
         print('native rail',ui,flush=True)
         configs.append(cfg)
         print('registered Codex tools',stdio(a['id']),flush=True)

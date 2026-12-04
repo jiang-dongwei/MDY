@@ -29,7 +29,7 @@ function previewStorage(storage) {
 }
 
 export function startMcpBridge({run, identity, storage, resolveTarget, browserStatus,
-                               hasPermission, fetcher = fetch, schedule}) {
+                               hasPermission, fetcher = fetch, schedule, desktopWait=false}) {
   const previews = previewStorage(storage);
   let targetConfig;
   const gate = new McpGate((command,guard) => run(command,targetConfig,guard), async command => {
@@ -41,6 +41,9 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
   let running = false;
   let timer;
   let pendingReceipt;
+  let polling;
+  let restart=false;
+  let generation=0;
 
   async function dispatch(job, config) {
     const current = (await storage.get('mcpConnection')).mcpConnection;
@@ -68,6 +71,7 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
     if (running) return;
     running = true;
     clearTimeout(timer);
+    const tickGeneration=generation;
     let delay;
     try {
       const config = (await storage.get('mcpConnection')).mcpConnection;
@@ -101,10 +105,15 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
         if (equivalent(pendingReceipt.config,config)) await postReceipt(pendingReceipt);
         else pendingReceipt = undefined;
       }
-      const response = await fetcher(base + '/bridge/next', options());
+      if(tickGeneration!==generation)return;
+      const nextOptions=options();
+      if(desktopWait){polling=new AbortController();nextOptions.signal=AbortSignal.any([nextOptions.signal,polling.signal]);}
+      const response = await fetcher(base + '/bridge/next'+(desktopWait?'?wait=1':''), nextOptions);
+      polling=undefined;
       if (!response.ok) connectionError(response);
       const job = await response.json();
-      delay = job ? 0 : 3000;
+      // Desktop holds one idle request at the relay; keep a small delay on empty replies.
+      delay = job ? 0 : desktopWait ? 50 : 3000;
       if (job) {
         let result;
         try { result = await dispatch(job, config); }
@@ -119,15 +128,20 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
       }
     } catch (error) {
       delay = undefined; // A Chrome alarm retries when the service or permission returns.
+      if(tickGeneration!==generation)return;
       const code=error.code||(/Failed to fetch|NetworkError|fetch failed|timeout|timed out/i.test(error.message)?'RELAY_UNREACHABLE':'MCP_CONNECTION_ERROR');
       await storage.set({mcpBridgeStatus:{state:'error',code,message:code==='RELAY_UNREACHABLE'?'无法访问本机服务。请检查服务是否已启动及端口是否正确。':error.message,at:Date.now()}});
     } finally {
       running = false;
-      if (schedule && delay !== undefined) timer = schedule(tick, delay);
+      polling=undefined;
+      if(schedule&&restart){restart=false;timer=schedule(tick,0);}
+      else if (schedule && tickGeneration===generation&&delay !== undefined) timer = schedule(tick, delay);
     }
   }
   return {tick, async reset() {
+    generation++;
     clearTimeout(timer);
+    if(desktopWait&&running){restart=true;polling?.abort();}
     gate.previews.clear();
     await storage.remove('mcpPreviews');
   }};

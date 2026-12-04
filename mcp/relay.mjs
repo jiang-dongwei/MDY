@@ -1,5 +1,7 @@
 import http from 'node:http';import {timingSafeEqual,randomBytes,createHash} from 'node:crypto';import {pathToFileURL} from 'node:url';
 import {requestJob} from './job-queue.mjs';
+import {previewViews} from './job-results.mjs';
+import {jobWaiters} from './job-wait.mjs';
 import {VERSION} from '../extension/core.js';
 import {RELEASE_PAGE,releaseFromResponse} from '../extension/updates.js';
 
@@ -23,9 +25,10 @@ export const tools=[
   {name:'xutu_login',description:'在自动选中的MDY 计划站页使用浏览器已保存的账号登录。无参数，随后用 xutu_result 核实会话。',inputSchema:object({})},
   {name:'xutu_read',description:'无参读取当前计划摘要；传 planId（稳定 ID）读取计划分支、归属和当前权限。可传 tabId 指定标签页，或 command 执行完整 xutu.command/v1。按 jobId 取结果。',inputSchema:object({planId:{type:'string',minLength:1},tabId:{type:'integer',minimum:1},command:{type:'object'}})},{name:'xutu_preview',description:'预览一次写入，展示完整变更给用户；不会保存网站。',inputSchema:{...object({command:{type:'object'}}),required:['command']}},{name:'xutu_execute',description:'仅在用户明确同意已展示的预览后调用。approval必须是用户本次同意原文，不能编造。',inputSchema:{...object({previewJobId:{type:'string'},approval:{type:'string'}}),required:['previewJobId','approval']}},{name:'xutu_result',description:'获取任务状态。大回执可用 path 选字段、limit 分页，按 nextOffset 继续。dispatched/unknown 时不要重放写入。',inputSchema:{...object({jobId:{type:'string'},path:{type:'array',items:{type:'string'},description:'Relative to result; array indexes are strings.'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:16000}}),required:['jobId']}}];
 
-export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now(),pairingNonceTtlMs=120000,checkRelease,onExecuteCompleted}){
+export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now(),pairingNonceTtlMs=120000,checkRelease,desktop=false}){
  if(!clientToken||!bridgeToken||clientToken.length<32||bridgeToken.length<32||clientToken===bridgeToken)throw Error('需要两枚不同的至少32字符密钥');
  const jobs=new Map();let lastBridge=null,activeBridge=null,leaseAt=null,bridgeProtocol=null,extensionVersion=null;
+ const bridgeWait=jobWaiters(1),receiptWait=jobWaiters();
  const another=peer=>activeBridge&&activeBridge!==peer&&now()-leaseAt<90000;
  const offers=new Map(),digest=s=>createHash('sha256').update(s).digest('hex');
  const auth=(req,token)=>{const got=Buffer.from(req.headers.authorization||''),want=Buffer.from('Bearer '+token);return got.length===want.length&&timingSafeEqual(got,want);};
@@ -72,9 +75,15 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
     return json(404,{error:'NOT_FOUND'});
    }
    const bridge=req.url?.startsWith('/bridge/');if(!auth(req,bridge?bridgeToken:clientToken))return json(401,{error:'UNAUTHORIZED'});
-   if(bridge){const peer=req.headers['x-xutu-bridge-id'];if(typeof peer!=='string'||!/^[-a-zA-Z0-9]{8,80}$/.test(peer))return json(400,{error:'BRIDGE_ID_REQUIRED'});if(another(peer))return json(409,{error:'ANOTHER_BROWSER_CONNECTED'});if(req.url==='/bridge/next'&&req.headers['x-xutu-extension-version']&&req.headers['x-xutu-extension-version']!==VERSION)return json(426,{error:'VERSION_MISMATCH'});activeBridge=peer;leaseAt=now();}
-   if(req.method==='GET'&&req.url==='/bridge/next'){
-    lastBridge=now();bridgeProtocol=req.headers['x-xutu-bridge-protocol'];extensionVersion=req.headers['x-xutu-extension-version']||null;for(const j of jobs.values())if(j.status==='queued'){j.status='dispatched';j.bridgeId=activeBridge;return json(200,j);}return json(200,null);
+   const next=req.url==='/bridge/next'||desktop&&req.url==='/bridge/next?wait=1';
+   if(bridge){const peer=req.headers['x-xutu-bridge-id'];if(typeof peer!=='string'||!/^[-a-zA-Z0-9]{8,80}$/.test(peer))return json(400,{error:'BRIDGE_ID_REQUIRED'});if(another(peer))return json(409,{error:'ANOTHER_BROWSER_CONNECTED'});if(next&&req.headers['x-xutu-extension-version']&&req.headers['x-xutu-extension-version']!==VERSION)return json(426,{error:'VERSION_MISMATCH'});activeBridge=peer;leaseAt=now();}
+   if(req.method==='GET'&&next){
+    lastBridge=now();bridgeProtocol=req.headers['x-xutu-bridge-protocol'];extensionVersion=req.headers['x-xutu-extension-version']||null;
+    const queued=()=>{for(const j of jobs.values())if(j.status==='queued')return j;};
+    let job=queued();
+    if(!job&&req.url.endsWith('?wait=1')){await bridgeWait.wait('queue',res,8000);if(res.destroyed)return;
+      if(activeBridge!==req.headers['x-xutu-bridge-id'])return json(409,{error:'ANOTHER_BROWSER_CONNECTED'});job=queued();}
+    if(job){job.status='dispatched';job.bridgeId=activeBridge;return json(200,job);}return json(200,null);
    }
    if(req.method!=='POST')return json(405,{error:'METHOD_NOT_ALLOWED'});
    const maxBytes=req.url==='/bridge/result'?16*1024*1024:2*1024*1024;
@@ -84,11 +93,7 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
     const j=jobs.get(body.id);if(!j||j.bridgeId!==activeBridge)return json(409,{error:'JOB_STATE'});
     if(j.status==='completed')return json(200,{ok:true});
     if(j.status!=='dispatched')return json(409,{error:'JOB_STATE'});j.status='completed';j.result=j.kind==='status'&&body.result?.extensionVersion?{...body.result,relayVersion:VERSION,bridge:'connected'}:body.result;
-    if(onExecuteCompleted&&j.kind==='execute'){
-     const preview=jobs.get(j.previewJobId);
-     // Feedback must never delay or change the operation's own receipt.
-     Promise.resolve().then(()=>onExecuteCompleted(j,preview)).catch(()=>{});
-    }
+    receiptWait.wake(j.id);
     return json(200,{ok:true});
    }
    if(req.url!=='/mcp')return json(404,{error:'NOT_FOUND'});
@@ -100,6 +105,7 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
    if(body.method!=='tools/call')return json(200,{jsonrpc:'2.0',id:body.id,error:{code:-32601,message:'Method not found'}});
    try{
     const {name,arguments:a={}}=body.params||{};let result;
+    if(desktop&&name==='xutu_preview_views')return rpc({content:[{type:'text',text:JSON.stringify(previewViews(jobs,a.previewJobIds))}]});
     if(name!=='xutu_result'){
      const online = lastBridge !== null && now()-lastBridge <= 90000;
      const browserTool = name === 'xutu_status' || name === 'xutu_login';
@@ -114,7 +120,13 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
      if(extensionVersion!==VERSION)throw Error('浏览器桥版本未核实，请重新加载同版扩展。');
      await checkRelease();
     }
+    if(desktop&&name==='xutu_result'&&a.waitMs!==undefined){
+     if(!Number.isSafeInteger(a.waitMs)||a.waitMs<1||a.waitMs>8000)throw Error('回执等待时间无效');
+     const awaiting=jobs.get(a.jobId);
+     if(awaiting&&awaiting.status!=='completed'){await receiptWait.wait(a.jobId,res,a.waitMs);if(res.destroyed)return;}
+    }
     result=requestJob(jobs,name,a,now());
+    if(result?.status==='queued'&&name!=='xutu_result')bridgeWait.wake('queue');
     return rpc({content:[{type:'text',text:JSON.stringify(result)}]});
    }catch(e){return rpc({isError:true,content:[{type:'text',text:e.message}]});}
   }catch{json(400,{error:'INVALID_REQUEST'});}

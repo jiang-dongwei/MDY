@@ -20,9 +20,7 @@ import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
 import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mjs';
-import {github,setToken,issueClient,setIssueToken,clearIssueToken} from './github.mjs';
-import {autoFeedback,feedbackRequest} from '../modules/feedback.mjs';
-import {connectIssues,destination,issueFormUrl} from '../modules/issue-delivery.mjs';
+import {github,setToken} from './github.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
 const guideAddress='mdy://guide/';
 const newTabPage='https://www.google.com/';
@@ -66,6 +64,7 @@ function captionOverlay(theme){
   return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
 }
 const views=new Map(), timers=[], recentTabs=new Set();
+const panels=new Set(['connect','accounts','preferences','guide','updates','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function model(){return {theme:selectedTheme(),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
@@ -81,10 +80,12 @@ function broadcast(){if(!win||win.isDestroyed())return;const state=model();
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
   const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
-  const y=panelKey==='settings'?h-height-58:panelKey==='updates'?h-height-108:panelKey==='guide'?h-height-158:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
+  const bottomOffset={settings:58,updates:108,guide:158}[panelKey];
+  const y=bottomOffset?h-height-bottomOffset:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
   panel.setBounds({x:w-52-width-5,y:Math.max(contentTop+3,Math.min(h-height-6,y)),width,height});
 }
 function openPanel(key,display=true){
+  if(!panels.has(key))throw Error('未知面板');
   if(!panel)return;
   panelKey=key;drawer=true;positionPanel();win.contentView.addChildView(panel);panel.setVisible(true);if(!qa)panel.webContents.focus();
   if(display){panel.webContents.send('desk:panel',key);}
@@ -188,33 +189,6 @@ async function actions(op,value){
     case 'state': return model();
     case 'panel': if(value===panelKey&&drawer)hidePanel();else openPanel(value);return;
     case 'dismiss':hidePanel();return;
-    case 'feedback':{
-      const result=await feedbackRequest('desktop:'+id,value);
-      const {editableFormUrl,...details}=result;
-      return {...details,editableForm:result.status==='form_ready'};
-    }
-    case 'feedbackForm':{
-      hidePanel();create(issueFormUrl);return;
-    }
-    case 'feedbackOpen':{
-      const issue=new URL(value);
-      if(!issue.href.startsWith(destination+'/')||!/^\d+$/.test(issue.href.slice(destination.length+1)))throw Error('反馈地址无效');
-      hidePanel();create(issue.href);return;
-    }
-    case 'feedbackToggle':{
-      if(typeof value!=='boolean')throw Error('请选择是否启用自动反馈');
-      return autoFeedback.configure({enabled:value});
-    }
-    case 'feedbackAuth':{
-      if(value?.mode==='revoke'){
-        const result=await autoFeedback.configure({authorization:null});clearIssueToken();return result;
-      }
-      if(!['cli','token'].includes(value?.mode))throw Error('请选择 GitHub 授权方式');
-      if(value.mode==='token')await setIssueToken(value.token);
-      else await connectIssues(()=>issueClient('cli'));
-      return autoFeedback.configure({authorization:value.mode});
-    }
-    case 'feedbackTokenHelp':hidePanel();create('https://github.com/settings/personal-access-tokens/new');return;
     case 'resizePanel':panelHeight=Math.max(92,Math.min(410,Number(value)||178));positionPanel();return;
     case 'downloads':return webDownloads.list();
     case 'cancelDownload':return webDownloads.cancel(value);
@@ -355,7 +329,7 @@ async function boot(){
   fs.writeFileSync(lock,String(process.pid));
   const file=path.join(p.dir,'connection.json');
   const cfg=fs.existsSync(file)?read(file):{clientToken:randomBytes(32).toString('hex'),bridgeToken:randomBytes(32).toString('hex'),bridgeId:randomUUID()};
-  relay=createRelay({...cfg,onExecuteCompleted:qa?undefined:autoFeedback.record,
+  relay=createRelay({...cfg,desktop:true,
     checkRelease:async()=>{if(terminalVersion!==settings.terminalVersion)throw Error('本机组件版本不匹配');}}).server;
   await new Promise((ok,fail)=>{relay.once('error',fail);relay.listen(0,'127.0.0.1',ok);});
   cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
@@ -420,7 +394,6 @@ async function boot(){
   timers.push(setInterval(()=>{if(!hidden)syncPreferences(github).catch(()=>{});},30000));timers.push(setInterval(()=>{if(!hidden)updates();},5*60*1000));
   fs.watchFile(themePath,{interval:700,persistent:false},broadcast);
   timers.push(setInterval(maybeNotify,5000));
-  if(!qa)timers.push(setInterval(()=>autoFeedback.flush().catch(()=>{}),15000));
   if(qa){const qaFile=path.join(p.dir,'qa-ui.json');
     const evaluate=async()=>{const result=await win.webContents.executeJavaScript('({width:document.getElementById("rail").getBoundingClientRect().width,address:!!document.getElementById("address"),tabs:!!document.getElementById("tabs"),controls:[...document.querySelectorAll("[data-op]")].map(b=>b.dataset.op)})');save(qaFile,{...result,pid:process.pid,version:settings.version,visible:win.isVisible(),embedded:views.size,native:true});};await evaluate();
     timers.push(setInterval(()=>{if(fs.existsSync(path.join(p.dir,'qa-close')))app.quit();},250));}

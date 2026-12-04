@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {parameterSchemas} from '../../extension/validation.js';
-import {readOps} from '../../extension/mcp-policy.js';
+import {checked,readOps} from '../../extension/mcp-policy.js';
 export const text={type:'string',minLength:1};
 export const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
 const groups=new Map();
@@ -23,4 +23,17 @@ export function domainRequest(tool,args){
   const command={protocol:'xutu.command/v1',requestId:randomUUID(),steps:[step]};
   if(args.tabId)command.tabId=args.tabId;
   return {wire:readOps.has(args.op)?'xutu_read':'xutu_preview',args:{command}};
+}
+
+export const readBatchTool={name:'mdy_read_batch',description:'一次排队读取同一账号的 1 至 12 个只读操作，按顺序独立返回各项结果。不是网站原子快照；写入仍需各自预览确认。原 jobId 用 mdy_receipt 读取。',
+  inputSchema:object({accountId:text,tabId:{type:'integer',minimum:1},items:{type:'array',minItems:1,maxItems:12,
+    items:object({op:{enum:[...readOps].filter(op=>parameterSchemas[op]&&!op.startsWith('site.html.'))},params:{type:'object'},target:{type:'object'}},['op'])}},['items'])};
+export function readBatchRequest({items,tabId}){
+  const allowed=readBatchTool.inputSchema.properties.items.items.properties.op.enum;
+  if(!Array.isArray(items)||items.length<1||items.length>12)throw Error('需要 1 至 12 个只读操作');
+  const steps=items.map((item,index)=>{
+    if(!allowed.includes(item?.op))throw Error('批量读取不接受写操作');
+    return {id:'read'+(index+1),op:item.op,params:item.params??{},...(item.target===undefined?{}:{target:item.target})};
+  });
+  return checked({protocol:'xutu.command/v1',requestId:randomUUID(),execution:{continueOnError:true},steps,...(tabId===undefined?{}:{tabId})});
 }

@@ -16,6 +16,12 @@ const followup=[
   '回读申请结果、任务字段、关联节点和待办列表；分别说明是否已提交、是否生效、逾期待办是否消失。未知结果先查原回执。',
   '按人合并待跟进事项，给出项目或任务编号、最前一至两个未完成节点、负责人、时间或阻塞条件。需要对外沟通时先写简短草稿。'
 ];
+const batch=[
+  '先按登录账号分批，用 mdy_read_batch 读取待办、涉及的任务/项目及执行依据；记录稳定 ID、当前版本/完整 before、已有申请和当前权限。读取不是网站原子快照，必须在正式执行时重新校验。',
+  '只把已就绪的事项纳入本批；将同一份计划图、同一版本的兼容编辑按依赖顺序合成一次 plan.batch 预览，保留未修改字段，不把审核、其他计划图或任意脚本混入。不同任务或项目分别预览，展示确切对象、变更及直存/审核影响，取得一次明确的整批确认。',
+  '用 mdy_batch 按账号和对象依赖执行。跨对象确有依赖时，用 dependsOn 引用本批前面项的 accountId 和 previewJobId；前置未证实生效时不派发后续。同账号严格保序，跨账号最多三个独立目标同时。默认跳过未证实的直存；要送审或执行未证实可直存的项，先说明可能影响并另获确认。',
+  '按原账号、jobId/requestId、申请编号及对象编号报告：业务生效、已送审待生效、未执行、无变化、结果未知。只回查待核对项；未知的不重发，已生效的不重复写入，状态或版本变化后重新读取和预览。'
+];
 const accounts=[
   '先运行 mdy_accounts。按 accountId 匹配保存的 expectedUsername、服务器 username 和显示姓名 actor，verified 为 true 后再读取业务。多个账号分别核对，重名只按登录账号辨认。',
   '已保存账号可在账号面板切换，或用该 accountId 调用 mdy_login 并读回原 jobId。未切换成功、身份不符或需要本人验证时暂停该账号的业务操作。切换后用 mdy_site 的 site.session 只读复核；批量操作按账号分别预览并回读。'
@@ -25,12 +31,12 @@ const browser=[
   '日常跟进优先使用支持 MCP 并能保留项目上下文的 AI，沿用原项目对话，先核对当前登录人、网站记录及上次结果。首次配置后，若已有对话未加载工具，可在同一项目内新开对话。',
   '每 5 分钟后台检查更新。下载校验完成后，计划站前台窗口提醒重启；稍后会延迟 10 分钟。更新失败可再次检查。立即重启会保存账号和标签页，并由安装程序自动打开新进程。',
   '更新后用 mdy_connection 和 mdy_receipt 查看窗口运行版本 browserVersion；再用 mdy_accounts 核对账号及身份。运行版本仍旧、身份未核验时不要报告升级或切换成功。',
-  '网页下载无需 MCP。反馈用 mdy_feedback 手动预览并确认公开提交；自动报告默认开启，未授权 GitHub 反馈不会发送。通过 mdy_site 的 site.permissions 核对具体权限，未收到结果时按原 jobId 调用 mdy_receipt，不重发。',
+  '网页下载无需 MCP。通过 mdy_site 的 site.permissions 核对具体权限，未收到结果时按原 jobId 调用 mdy_receipt，不重发。',
   '新用户保存偏好时默认同步到配置仓库的公开 GitHub Issue；旧用户沿用自己的选择。首次同步需要 GitHub 授权。保存前展示全文和同步位置，允许关闭同步。'
 ];
-export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','confirmation','drawing','accounts','browser']}})};
+export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser']}})};
 export function workflow(topic='overview'){
-  const topics={accounts,browser,schedule:scheduling,followup,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
+  const topics={accounts,browser,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
+  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }

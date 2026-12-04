@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {domains,domainRequest} from './modules/domains.mjs';
+import {domains,domainRequest,readBatchRequest} from './modules/domains.mjs';
+import {Executor} from '../extension/core.js';
+import {McpGate,readOnly} from '../extension/mcp-policy.js';
 import {multi} from './modules/multi.mjs';
 import {address,highlights} from './desktop/navigation.mjs';
 import {choose} from './updates.mjs';
@@ -25,6 +27,23 @@ test('domain tools use the underlying read or preview policy and expose param sc
  assert.equal(domainRequest(plan,{op:'plan.update'}).wire,'xutu_preview');
  assert.ok(domainRequest(plan,{op:'plan.create',schema:true}).schema);assert.throws(()=>domainRequest(plan,{op:'node.create'}));
 });
+test('read batch accepts validated reads only and returns individually verified or failed rows',async()=>{
+ const command=readBatchRequest({tabId:16,items:[{op:'records.taskPage',params:{page:2,size:10}},{op:'records.projectTodos'},{op:'site.session'}]});
+ assert.equal(command.tabId,16);assert.equal(readOnly(command),true);
+ for(const items of [[{op:'plan.batch'}],[{op:'records.claimNumber'}],[{op:'script.execute'}],[{op:'records.taskPage',params:{page:0}}],[{op:'plan.get'}],Array.from({length:13},()=>({op:'site.session'}))])assert.throws(()=>readBatchRequest({items}));
+ assert.throws(()=>readBatchRequest({items:[{op:'site.session'}],tabId:0}));
+ const store=new Map(),reads=[];
+ const executor=new Executor({get:key=>store.get(key),set:(key,value)=>store.set(key,value)},async({op},e)=>{
+   assert.equal(e.tabId,16);reads.push(op);
+   if(op==='records.projectTodos')throw Error('fixture failure');
+   return {serverVerified:true,data:{op}};
+ });
+ const gate=new McpGate(e=>executor.run(e),()=>{throw Error('preview identity is not a read');});
+ const result=await gate.handle({kind:'read',command});
+ assert.equal(result.requestId,command.requestId);
+ assert.equal(result.status,'partial_success');assert.deepEqual(result.steps.map(r=>[r.id,r.status]),[['read1','success'],['read2','failed'],['read3','success']]);
+ assert.deepEqual(reads,['records.taskPage','records.projectTodos','site.session']);
+});
 const preview=(id,target)=>({previewJobId:id,command:{requestId:'req-'+id,steps:[{op:'records.linkNode',params:{taskId:target}}]}});
 const item=(accountId,previewJobId)=>({accountId,previewJobId});
 const deferred=()=>{let resolve;return {promise:new Promise(ok=>{resolve=ok;}),resolve};};
@@ -47,10 +66,54 @@ test('pending/unknown block only dependency or account uncertainty; deterministi
  const items=[item('a','one'),item('b','same'),item('a','independent'),item('a','slow'),item('a','locked'),item('c','success'),item('x','offline')];
  const result=await multi({items,approval:'本次确认'},id=>{if(id==='x')throw Object.assign(Error('offline'),{code:'ENOENT'});return id;},{
   load:async(_cfg,id)=>preview(id,id==='same'?'one':id),
-  execute:async(_cfg,p)=>({status:{one:'pending',independent:'not_executed',slow:'dispatched',success:'success'}[p.previewJobId]})
+  execute:async(_cfg,p)=>({status:{one:'pending',independent:'not_executed',slow:'dispatched',success:'success'}[p.previewJobId],
+    ...(p.previewJobId==='one'?{jobId:'original-job',result:{steps:[{data:{requestId:'application'}}]}}:{})})
  });
  assert.deepEqual(result.results.map(r=>r.status),['pending','blocked','not_executed','dispatched','blocked','success','interrupted']);
  assert.deepEqual(result.unprocessed,[items[1],items[4]]);
+ assert.deepEqual(result.groups.pending.map(r=>[r.jobId,r.requestId,r.applicationId,r.targetId]),[['original-job','req-one','application','one']]);
+ assert.deepEqual(result.groups.uncertain.map(r=>r.previewJobId),['slow']);
+});
+test('connection change blocks before dispatch; an exception after dispatch retains original IDs and stops same-account writes',async()=>{
+ const items=[item('a','first'),item('a','second')],load=async(_cfg,id)=>preview(id,id),seen=[];
+ const changed=await multi({items,approval:'1'},()=>({url:'window-'+seen.length}),{load,check:async()=>seen.push('checked'),execute:async()=>{throw Error('should not execute');}});
+ assert.deepEqual(changed.results.map(r=>r.status),['not_started','not_started']);
+ let executionId;
+ const unknown=await multi({items,approval:'1'},id=>id,{load,execute:async(_cfg,p,options)=>{executionId=options.executionId;throw Error('uncertain');}});
+ assert.deepEqual(unknown.results.map(r=>r.status),['unconfirmed','blocked']);
+ assert.equal(unknown.groups.uncertain[0].jobId,executionId);assert.equal(unknown.groups.uncertain[0].requestId,'req-first');
+});
+test('explicit cross-object dependencies wait for original results and never treat a pending application as effective',async()=>{
+ const a=item('a','a'),b=item('b','b'),c=item('c','c'),d=item('b','d');
+ const items=[a,{...b,dependsOn:[a]},c,{...d,dependsOn:[b]}],first=deferred(),independent=deferred(),writes=[];
+ const options={load:async(_cfg,id)=>preview(id,id),execute:async(_cfg,p)=>{
+   writes.push(p.previewJobId);
+   if(p.previewJobId==='a'){await first.promise;return {status:'pending'};}
+   if(p.previewJobId==='c')independent.resolve();
+   return {status:'success'};
+ }};
+ await assert.rejects(multi({items:[{...a,dependsOn:[b]},b],approval:'1'},id=>id,options),/依赖/);assert.deepEqual(writes,[]);
+ for(const invalid of [[a,{...b,dependsOn:[a,a]}],[a,{...b,dependsOn:[item('c','stale-from-other-batch')]}],[{...a,dependsOn:[a]}]])
+   await assert.rejects(multi({items:invalid,approval:'1'},id=>id,options),/依赖/);
+ assert.deepEqual(writes,[]);
+ const running=multi({items,approval:'1'},id=>id,options);
+ await independent.promise;assert.deepEqual(writes,['a','c']);first.resolve();
+ const report=await running;
+ assert.deepEqual(report.results.map(row=>row.status),['pending','blocked','success','blocked']);
+ assert.deepEqual(report.results[1].blockedBy,a);assert.deepEqual(report.results[3].blockedBy,b);
+ assert.deepEqual(writes,['a','c']);
+ const unknownWrites=[];
+ const uncertain=await multi({items,approval:'1'},id=>id,{...options,execute:async(_cfg,p)=>{
+   unknownWrites.push(p.previewJobId);return {status:p.previewJobId==='a'?'receipt_unavailable':'success'};
+ }});
+ assert.deepEqual(uncertain.results.map(row=>row.status),['receipt_unavailable','blocked','success','blocked']);
+ assert.deepEqual(unknownWrites,['a','c']);
+ for(const status of ['success','no_change']){
+   const confirmed=[];const out=await multi({items:items.slice(0,2),approval:'1'},id=>id,{...options,execute:async(_cfg,p)=>{
+     confirmed.push(p.previewJobId);return {status};
+   }});
+   assert.deepEqual(confirmed,['a','b']);assert.deepEqual(out.results.map(row=>row.status),[status,status]);
+ }
 });
 test('later batch in another process keeps the same task reserved until its owner gets a final receipt',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'mdy-write-ledger-test-'));
