@@ -11,21 +11,22 @@ test('connection popover keeps official API controls collapsed and scoped per ac
   t.after(()=>dom.window.close());
   const {window}=dom,doc=window.document;
   const calls=[],callbacks={};
-  let check='unconfigured';
+  let check='unconfigured',generation;
   window.desk={
     onPanel:fn=>{callbacks.panel=fn;},onHidden:fn=>{(callbacks.hidden??=[]).push(fn);},
-    onAddress(){},onState(){},
+    onAddress(){},onState(){},onOfficialPrepared:fn=>{callbacks.prepared=fn;},
     async action(op,value){
       calls.push([op,value]);
       switch(op){
         case 'state':return {id:'a'};
         case 'accounts':return [{id:'a',name:'示例账号'},{id:'b',name:'另一个账号'}];
         case 'accessIds':return [];
-        case 'officialApiInfo':return {configured:false,check:'unconfigured'};
+        case 'officialApiInfo':return {configured:value==='a'&&check!=='unconfigured',check:value==='a'?check:'unconfigured',generation:value==='a'?generation:undefined};
         case 'officialApiOpen':return;
         case 'officialApiSave':assert.deepEqual({...value},{id:'a',token:'fake-ui-token'});check='available';return {configured:true,check,outcome:'saved'};
         case 'officialApiTest':assert.equal(value,'a');check='unauthorized';return {configured:true,check,outcome:check};
-        case 'officialApiRemove':assert.equal(value,'a');return {configured:false,check:'unconfigured',outcome:'removed'};
+        case 'officialApiRemove':assert.equal(value,'a');check='unconfigured';return {configured:false,check,outcome:'removed'};
+        case 'officialApiApprove':assert.equal(value,'fixture-intent');generation=null;check='available';return {outcome:'saved'};
         default:throw Error('Unexpected action: '+op);
       }
     }
@@ -58,4 +59,12 @@ test('connection popover keeps official API controls collapsed and scoped per ac
   button(rows[0],'仅移除本机令牌').click();await sleep(0);
   assert.equal(state(rows[0]),'未配置');
   field.value='unsent-fixture';for(const fn of callbacks.hidden)fn();assert.equal(field.value,'');
+  generation={pending:{id:'fixture-intent',purpose:'计划看板'}};
+  callbacks.prepared();await sleep(0);
+  assert.equal(state(rows[0]),'待确认生成');assert.equal(state(rows[1]),'未配置');
+  assert.equal(button(rows[1],'查看生成请求').hidden,true);
+  assert.ok(!calls.some(([op])=>op==='officialApiApprove'));
+  button(rows[0],'查看生成请求').click();await sleep(0);
+  assert.ok(calls.some(([op,value])=>op==='officialApiApprove'&&value==='fixture-intent'));
+  assert.equal(state(rows[0]),'令牌可用');
 });

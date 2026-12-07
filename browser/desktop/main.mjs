@@ -1,4 +1,4 @@
-import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell,nativeTheme,systemPreferences} from 'electron';
+import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell,nativeTheme,systemPreferences,dialog} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -15,6 +15,7 @@ import {profileIdentity} from './identity.mjs';
 import {readIdentity} from '../common.mjs';
 import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
 import {apiAccessPage,officialAPI} from './official-api.mjs';
+import {officialIssuance} from './official-issuance.mjs';
 import {attachTerminal} from './host.mjs';
 import {attachDownloads} from './downloads.mjs';
 import {shellStatePublisher} from './shell-state.mjs';
@@ -57,7 +58,8 @@ let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
 let apiAccessWindow;
-const official=officialAPI();
+const official=officialAPI({owner:account=>storedLogin(account)?.account});
+let issuance;
 let webDownloads;
 const shellState=shellStatePublisher();
 const captionHeight=30;
@@ -319,10 +321,12 @@ async function actions(op,value){
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':return connectionIds();
-    case 'officialApiInfo':return official.info(profile(value));
-    case 'officialApiSave':return official.save(profile(value?.id),value?.token);
-    case 'officialApiTest':return official.test(profile(value));
-    case 'officialApiRemove':return official.remove(profile(value));
+    case 'officialApiInfo':return {...official.info(profile(value)),...(value===p.id?{generation:issuance.status()}:{})};
+    case 'officialApiSave':if(value?.id===p.id)return official.save(p,value.token);throw Error('请在对应账号窗口操作');
+    case 'officialApiTest':if(value===p.id)return official.test(p);throw Error('请在对应账号窗口操作');
+    case 'officialApiRemove':if(value===p.id)return official.remove(p);throw Error('请在对应账号窗口操作');
+    case 'officialApiApprove':return issuance.approve(value);
+    case 'officialApiAcknowledge':return issuance.acknowledge();
     case 'officialApiOpen':{
       if(value!==p.id)throw Error('请在对应账号窗口打开官方 API 页面');
       return openApiAccess();
@@ -411,7 +415,11 @@ async function boot(){
   fs.writeFileSync(lock,String(process.pid));
   const file=path.join(p.dir,'connection.json');
   const cfg=fs.existsSync(file)?read(file):{clientToken:randomBytes(32).toString('hex'),bridgeToken:randomBytes(32).toString('hex'),bridgeId:randomUUID()};
-  relay=createRelay({...cfg,desktop:true,
+  relay=createRelay({...cfg,desktop:true,officialTokens:(args,signal)=>{
+    if(args?.accountId!==p.id)return {outcome:'account_mismatch'};
+    const {accountId,...operation}=args;
+    return issuance?.mcp(operation,signal)??{outcome:'window_not_ready'};
+  },
     checkRelease:async()=>{if(terminalVersion!==settings.terminalVersion)throw Error('本机组件版本不匹配');}}).server;
   await new Promise((ok,fail)=>{relay.once('error',fail);relay.listen(0,'127.0.0.1',ok);});
   cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
@@ -454,6 +462,26 @@ async function boot(){
   identity=profileIdentity(id,()=>storedLogin(p),authRequest,async()=>{
     for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
   });
+  const closing=new AbortController();win.once('closed',()=>closing.abort());
+  issuance=officialIssuance({account:p,credential:official,requireVerified:()=>identity.requireVerified(),
+    allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),request:(url,options)=>partition.fetch(url,options),
+    onPrepared(){if(drawer&&panelKey==='connect'&&!panel.webContents.isDestroyed())panel.webContents.send('desk:official-prepared');},
+    watchSession(){
+      const controller=new AbortController();
+      const changed=(_event,cookie)=>{
+        const domain=cookie.domain?.replace(/^\./,'');const host=new URL(origin).hostname;
+        if(domain&&(host===domain||host.endsWith('.'+domain)))controller.abort();
+      };
+      partition.cookies.on('changed',changed);
+      return {signal:AbortSignal.any([closing.signal,controller.signal]),close:()=>partition.cookies.off('changed',changed)};
+    },
+    async confirm(entry){
+      if(qa||!win.isVisible()||!win.isFocused())return false;
+      const {response}=await dialog.showMessageBox(win,{type:'warning',buttons:['取消',entry?'生成并保存':'已检查，解除拦截'],cancelId:0,defaultId:0,
+        message:entry?'为 '+entry.username+' 生成个人访问令牌？':'已在官方页面检查上次生成结果？',
+        detail:entry?'用途：'+entry.purpose+'。新令牌只加密保存在本机，将替换本机旧令牌，不会撤销网站令牌。':'如上次生成已经成功，请勿在不需要的情况下重复生成。'});
+      return response===1;
+    }});
   terminal=await attachTerminal(p,{url:cfg.url,token:cfg.bridgeToken,bridgeId:cfg.bridgeId,enabled:true},views,()=>active,select,create,identity);
   ipcMain.handle('desk:action',(event,op,val)=>{
     const panelSender=event.sender===panel.webContents&&event.senderFrame?.url===localPage+'?panel=1';

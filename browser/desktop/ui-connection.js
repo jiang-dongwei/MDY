@@ -6,28 +6,54 @@ const apiNotices={saved:'令牌已加密保存。',removed:'已移除本机令�
   available:'令牌可用。',unauthorized:'令牌无效或已过期。',forbidden:'令牌没有读取权限。',unavailable:'未能验证，请稍后重试。',
   locked:'无法解锁本机令牌，可重新保存或移除。',storage:'无法写入本机凭据。',busy:'正在验证，请稍后重试。',changed:'本机配置已变更，请重试。',unconfigured:'尚未保存令牌。'};
 window.desk.onHidden(()=>{for(const input of document.querySelectorAll('.official-api input'))input.value='';});
+window.desk.onOfficialPrepared?.(()=>document.querySelector('.official-api-current')?.dispatchEvent(new Event('official-prepared')));
+const issuanceNotices={saved:'新令牌已加密保存；未撤销网站上的旧令牌。',cancelled:'未生成令牌。',not_pending:'请求已过期或不再可用。',
+  identity_changed:'账号会话已变化，未提交请求。',rejected:'官网未授权生成。',busy:'本机凭据正在处理，未提交请求。',
+  storage_failed:'无法保存令牌；如已提交，请先去官网核对。',uncaptured:'官网可能已生成令牌，但未保存到本机。请先去官网核对。',
+  unknown:'官网生成结果未知。请先去官网核对，不要重复生成。',acknowledged:'已解除拦截。如需生成，请重新发起请求。'};
 
 function officialApiRow(account,current){
   const item=el('details'),summary=el('summary'),badge=el('span','读取中…'),chevron=el('span','›');
   item.className='official-api';badge.className='official-api-state';chevron.className='official-api-arrow';chevron.setAttribute('aria-hidden','true');
+  if(current)item.classList.add('official-api-current');
   summary.append(el('span','官方 API'),badge,chevron);
   const content=el('div');content.className='official-api-content';
   const label=el('label','个人访问令牌'),field=el('input');
+  label.hidden=!current;
   field.type='password';field.autocomplete='off';field.spellcheck=false;field.maxLength=4096;field.placeholder='粘贴令牌';label.append(field);
   const hint=el('p','显示上次只读验证结果；不核验账号归属或确切到期日。');
   const notice=el('p');notice.className='official-api-notice';notice.setAttribute('role','status');
   const controls=el('div');controls.className='official-api-actions';
   const get=el('button','获取令牌'),save=el('button','验证并保存'),test=el('button','重新验证'),remove=el('button','仅移除本机令牌');
-  let configured=false,busy=true;
+  const approve=el('button','查看生成请求'),ack=el('button','已核对官网'),purpose=el('p');
+  let configured=false,busy=true,generation;
   function refresh(){
     field.disabled=busy;save.disabled=busy||!field.value.trim();test.disabled=remove.disabled=busy;
-    test.hidden=remove.hidden=!configured;
+    save.hidden=!current;test.hidden=remove.hidden=!current||!configured;
+    approve.hidden=!generation?.pending;ack.hidden=!['unknown','uncaptured','storage_failed'].includes(generation?.lastOutcome);
+    approve.disabled=ack.disabled=busy||!!generation?.busy;
+    purpose.textContent=generation?.pending?'待确认：'+generation.pending.purpose:!ack.hidden?'上次生成需先在官网核对。':'';
+    purpose.hidden=!purpose.textContent;
   }
-  function render(result){configured=result.configured;badge.textContent=apiLabels[result.check]||'状态未知';}
+  function render(result){
+    configured=result.configured;generation=result.generation;badge.textContent=generation?.pending?'待确认生成':apiLabels[result.check]||'状态未知';
+    hint.textContent=result.provenance==='verified_session'?'由已核验的网页会话生成；未独立核验令牌归属或到期日。':'显示上次只读验证结果；不核验账号归属或确切到期日。';
+  }
+  async function loadInfo(){render(await api('officialApiInfo',account.id));}
+  async function generationAction(op,value){
+    if(busy)return;
+    busy=true;refresh();
+    try{const result=await api(op,value);notice.textContent=issuanceNotices[result.outcome]||'未能完成，请核对网站会话。';await loadInfo();}
+    catch{notice.textContent='未能读取请求状态，请重新打开连接弹层。';}
+    finally{busy=false;refresh();}
+  }
+  approve.onclick=()=>generationAction('officialApiApprove',generation?.pending?.id);
+  ack.onclick=()=>generationAction('officialApiAcknowledge');
+  item.addEventListener('official-prepared',()=>{if(!busy)void loadInfo().then(refresh,()=>{});});
   async function run(op,params){
     if(busy)return;
     busy=true;notice.textContent=op==='officialApiRemove'?'':'正在只读验证…';refresh();
-    try{const result=await api(op,params);render(result);notice.textContent=apiNotices[result.outcome]||'未能完成操作。';}
+    try{const result=await api(op,params);notice.textContent=apiNotices[result.outcome]||'未能完成操作。';await loadInfo();}
     catch{notice.textContent='未能完成操作，请重试。';}
     finally{busy=false;refresh();}
   }
@@ -46,12 +72,12 @@ function officialApiRow(account,current){
   field.oninput=refresh;
   field.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();save.click();}};
   item.ontoggle=()=>{if(!item.open){field.value='';refresh();}};
-  controls.append(save,get,test,remove);
-  content.append(label,controls,notice,hint);
-  if(!current)content.append(el('p','请在对应账号窗口打开「获取令牌」。'));
+  controls.append(save,get,test,remove,approve,ack);
+  content.append(purpose,label,controls,notice,hint);
+  if(!current)content.append(el('p','请在对应账号窗口管理令牌。'));
   item.append(summary,content);
   refresh();
-  void api('officialApiInfo',account.id).then(render,()=>{badge.textContent='状态未知';}).finally(()=>{busy=false;refresh();});
+  void loadInfo().catch(()=>{badge.textContent='状态未知';}).finally(()=>{busy=false;refresh();});
   return item;
 }
 

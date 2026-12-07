@@ -12,6 +12,8 @@ import {apiCatalog,apiCatalogTool,catalogPeriod} from './api-catalog.mjs';
 const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
+  {name:'mdy_api_tokens',description:'按已授权并登录核验的账号查看本机令牌状态、官网到期列表或准备生成。prepare 需要 purpose，必须在对应账号窗口本机确认；不会返回令牌。',
+    inputSchema:object({...scoped,action:{enum:['status','list','prepare']},purpose:{type:'string',minLength:1,maxLength:40}},['accountId','action'])},
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
   {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
@@ -32,6 +34,11 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
   if(name==='mdy_preferences')return preferences(args);
   if(name==='mdy_workflow')return workflow(args.topic);
   if(name==='mdy_api_catalog')return catalog.lookup(args);
+  if(name==='mdy_api_tokens'){
+    const {accountId,action,purpose,...extra}=args;
+    if(typeof accountId!=='string'||Object.keys(extra).length||!['status','list','prepare'].includes(action))throw Error('请选择明确的账号及令牌操作');
+    return call(resolve(accountId),'xutu_official_tokens',{accountId,action,purpose},30000);
+  }
   async function check(cfg,selected,deadline){
     const info=await readIdentity(cfg,selected,false,deadline);
     if(!info.verified)throw Error(info.message||'账号身份未核验');

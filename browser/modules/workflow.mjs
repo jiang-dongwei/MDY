@@ -35,6 +35,7 @@ const browser=[
   '用户主动要求修改个人偏好时，先展示全文并说明仅保存到本机、不上传，取得本轮数字确认后再保存。'
 ];
 const api=[
+  '用 mdy_api_tokens 指定已授权的 accountId 查看 status 或 list。prepare 须提供简短 purpose（不要包含敏感内容）；只准备请求，用户须在相应窗口的「连接 → 官方 API」本机确认。不会提供令牌原文或自动重试。',
   '用 mdy_api_catalog 查询自动更新的官方 OpenAPI 接口目录；可按 method、path 或 query 过滤，refresh=true 请求刷新。status=stale 时只能参考上次成功的目录，结合 lastCheckedAt 判断时效。',
   '目录只发现接口；discovered_only 不代表已接入、获得权限或允许执行。个人令牌归属未获服务端核验，MCP 不通过该令牌读取账号数据。现有 MCP 已接入的业务查询照常按登录账号校验后按需读取。',
   '不固定 MCP 或 API 优先级。按操作能力、已核验账号、权限和依赖选路；可限量并行独立读取，不因目录更新启用新操作，不跨路重发写入。'
