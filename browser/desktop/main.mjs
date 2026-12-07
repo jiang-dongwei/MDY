@@ -80,6 +80,8 @@ function inspectSession(){
 }
 let issuance;
 let business;
+let invalidateRelay=()=>{};
+const logoutMarker=path.join(p.dir,'signed-out.json');
 let webDownloads;
 const shellState=shellStatePublisher();
 const captionHeight=30;
@@ -282,10 +284,14 @@ async function actions(op,value){
       try{const result=await identity.signIn(value,username=>{
         const login=identities.describe(p);
         if(login.locked||(!login.account&&!identities.canAdopt(p))||(login.account&&login.account!==username)||identities.owner(username,id))throw Error('请在账号专用窗口登录');
-      },record=>saveLogin(p,record));await inspectSession();return result;}
+      },record=>saveLogin(p,record));fs.rmSync(logoutMarker,{force:true});await inspectSession();return result;}
       catch(error){throw Error(error.code==='MANUAL_VERIFICATION'?'请在网页完成本人验证':'未能登录或核验账号，请检查账号、密码或在网页完成验证');}
     }
     case 'forgetLogin':if(!identities.bound(p))throw Error('请先核验账号身份');forgetLogin(p);return;
+    case 'logout':{
+      await identity.logout(()=>{invalidateRelay();business?.invalidate();issuance?.invalidate();},()=>save(logoutMarker,{signedOut:true}));
+      await inspectSession();return;
+    }
     case 'openIdentityWindow':{
       const mine=await identity.inspect();if(!mine.target||value!==mine.target)throw Error('请从账号列表打开独立窗口');
       spawnAccount(mine.target);return;
@@ -355,6 +361,17 @@ async function actions(op,value){
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':return connectionIds();
     case 'officialApiInfo':return {...official.info(profile(value)),...(value===p.id?{generation:issuance.status(),businessEnabled:!!official.businessIdentity(p)}:{})};
+    case 'officialApiVerify':{
+      if(value?.id!==p.id||typeof value.token!=='string'||!foreground())throw Error('请在对应账号窗口验证');
+      const info=await identity.requireVerified();
+      const result=value.token.trim()?await official.save(p,value.token):await official.test(p);
+      if(['saved','available'].includes(result.outcome)&&
+        (await identity.requireVerified()).username===info.username){
+        const entry=official.assignment(p);
+        if(entry?.username===info.username)official.enableBusiness(p,entry.id);
+      }
+      return result;
+    }
     case 'officialApiBusiness':{
       if(!foreground()||!connectionIds().includes(p.id))throw Error('请先核验并连接此账号');
       if(value!==true){official.disableBusiness(p);return;}
@@ -459,12 +476,13 @@ async function boot(){
   fs.writeFileSync(lock,String(process.pid));
   const file=path.join(p.dir,'connection.json');
   const cfg=fs.existsSync(file)?read(file):{clientToken:randomBytes(32).toString('hex'),bridgeToken:randomBytes(32).toString('hex'),bridgeId:randomUUID()};
-  relay=createRelay({...cfg,desktop:true,officialBusiness:(args,signal)=>business?.run(args,signal)??{outcome:'window_not_ready'},officialTokens:(args,signal)=>{
+  const desktopRelay=createRelay({...cfg,desktop:true,officialBusiness:(args,signal)=>business?.run(args,signal)??{outcome:'window_not_ready'},officialTokens:(args,signal)=>{
     if(args?.accountId!==p.id)return {outcome:'account_mismatch'};
     const {accountId,...operation}=args;
     return issuance?.mcp(operation,signal)??{outcome:'window_not_ready'};
   },
-    checkRelease:async()=>{if(terminalVersion!==settings.terminalVersion)throw Error('本机组件版本不匹配');}}).server;
+    checkRelease:async()=>{if(terminalVersion!==settings.terminalVersion)throw Error('本机组件版本不匹配');}});
+  relay=desktopRelay.server;invalidateRelay=desktopRelay.invalidate;
   await new Promise((ok,fail)=>{relay.once('error',fail);relay.listen(0,'127.0.0.1',ok);});
   cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
   session.fromPartition('persist:plan').setPermissionRequestHandler((_wc,_perm,cb)=>cb(false));
@@ -503,11 +521,11 @@ async function boot(){
     }
     return res.json();
   }
-  identity=profileIdentity(id,()=>storedLogin(p),authRequest,async()=>{
+  identity=profileIdentity(id,()=>fs.existsSync(logoutMarker)?null:storedLogin(p),authRequest,async()=>{
     for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
-  },{observe:site=>identities.observe(p,site,{foreground:foreground()})});
+  },{observe:site=>identities.observe(p,site,{foreground:foreground()}),initiallySignedOut:fs.existsSync(logoutMarker)});
   const closing=new AbortController();win.once('closed',()=>closing.abort());
-  business=documentedBusiness({account:p,credential:official,root:home,requireVerified:()=>identity.requireVerified(),
+  business=documentedBusiness({account:p,credential:official,root:home,requireVerified:()=>identity.requireVerified(),sessionGeneration:identity.generation,
     allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),async confirm(items){
       if(!foreground())return false;
       const {response}=await dialog.showMessageBox(win,{type:'warning',buttons:['取消','提交修改'],defaultId:0,cancelId:0,
@@ -542,6 +560,7 @@ async function boot(){
     if(!(panelSender||chromeSender)||event.senderFrame!==event.sender.mainFrame)throw Error('未知面板');
     if(typeof op==='string'&&op.startsWith('officialApi')&&!(panelSender&&drawer&&panelKey==='connect'))throw Error('请先打开连接面板');
     if(['signIn','forgetLogin'].includes(op)&&!(panelSender&&drawer&&panelKey==='login'))throw Error('请先打开登录面板');
+    if(op==='logout'&&!(panelSender&&drawer&&panelKey==='accounts'&&foreground()))throw Error('请在账号面板退出');
     return actions(op,val);
   });
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);

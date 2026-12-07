@@ -138,6 +138,10 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
     return rpc({content:[{type:'text',text:JSON.stringify(result)}]});
    }catch(e){return rpc({isError:true,content:[{type:'text',text:e.message}]});}
   }catch{json(400,{error:'INVALID_REQUEST'});}
- });return {server,jobs};
+ });return {server,jobs,invalidate(){
+   for(const [id,job] of jobs){
+    if(job.status==='queued'||job.kind==='preview'){jobs.delete(id);receiptWait.wake(id);}
+   }
+ }};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const {server}=createRelay({checkRelease:requireCurrentRelease,clientToken:process.env.XUTU_MCP_TOKEN,bridgeToken:process.env.XUTU_BRIDGE_TOKEN,origins:(process.env.XUTU_ALLOWED_ORIGINS||'').split(',').filter(Boolean)});server.listen(Number(process.env.PORT||62924),'127.0.0.1',()=>console.log('MCP relay listening on loopback; no public deployment.'));}

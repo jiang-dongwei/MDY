@@ -9,6 +9,7 @@ import {confirmation,workflowTool,workflow} from './workflow.mjs';
 import {preferenceTool,preferences,readPreferences} from './preferences.mjs';
 import {reservations} from './write-reservations.mjs';
 import {apiCatalog,apiCatalogTool,catalogPeriod} from './api-catalog.mjs';
+import {parallelReads,parallelReadTool} from './parallel-reads.mjs';
 const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
@@ -21,7 +22,7 @@ const tools=[
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
   {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
   {name:'mdy_receipt',description:'按原账号与 jobId 读取回执；queued/dispatched 仍可查询，不重发。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
-  ...domains,readBatchTool,multiTool,workflowTool,preferenceTool,apiCatalogTool
+  ...domains,readBatchTool,parallelReadTool,multiTool,workflowTool,preferenceTool,apiCatalogTool
 ];
 export function access(p){
   const file=p?path.join(p.dir,'access.json'):path.join(home,'workspace-access.json');
@@ -52,6 +53,7 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
     return cfg;
   }
   const checked=id=>check(resolve(id),id??list()[0]);
+  if(name==='mdy_parallel_reads')return parallelReads(args,{resolve,check,call,observe:observeReceipt});
   if(name==='mdy_accounts')return Promise.all(list().map(async id=>{
     const row={id,name:profile(id).name};
     try{const {expectedUsername,username,actor,verified,session,message,browserVersion}=await readIdentity(resolve(id),id);

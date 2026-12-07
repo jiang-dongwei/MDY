@@ -35,6 +35,7 @@ const browser=[
   '用户主动要求修改个人偏好时，先展示全文并说明仅保存到本机、不上传，取得本轮数字确认后再保存。'
 ];
 const api=[
+  '跨账号的独立只读查询可用 mdy_parallel_reads，逐项指定 accountId 及 api 或 mcp 通道，最多三个查询同时进行。不会换通道重试。',
   '只读查询无需确认；同一账号可限量并行独立查询。写入按已展示的变化分批确认一次；可按目标复用仍新鲜的准备信息，不逐条询问。回执能明确证明目标、已生效字段和版本，或给出明确的审核申请时，不再重复查询。回执不足仅按目标补查，不把 HTTP 成功当作已生效，不跨路重发。',
   '用 mdy_api_tokens 指定已授权的 accountId 查看 status 或 list。prepare 须提供简短 purpose（不要包含敏感内容）；只准备请求，用户须在相应窗口的「连接 → 官方 API」本机确认。不会提供令牌原文或自动重试。',
   '用 mdy_api_catalog 查询自动更新的官方 OpenAPI 接口目录；可按 method、path 或 query 过滤，refresh=true 请求刷新。status=stale 时只能参考上次成功的目录，结合 lastCheckedAt 判断时效。',

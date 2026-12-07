@@ -31,3 +31,16 @@ test('failed sign-in and mandatory verification both keep business tools blocked
   assert.equal((await f.controller.connect(true)).session,'manual_verification');
   await assert.rejects(f.controller.requireVerified(),/本人验证/);
 });
+
+test('logout invalidates only its controller, blocks remembered login, and leaves stored credentials intact',async()=>{
+  const calls=[],record={account:'alice',password:'fixture',enabled:true};
+  let site={username:'alice',actor:'Alice'};
+  const request=async route=>{calls.push(route);if(route==='/api/logout'){site=null;return {};}return site;};
+  const one=profileIdentity('a',()=>record,request,async()=>{});
+  const other=profileIdentity('b',()=>({...record,account:'bob'}),async()=>({username:'bob',actor:'Bob'}),async()=>{});
+  let invalidations=0,marker=0;
+  await one.logout(()=>invalidations++,()=>marker++);
+  assert.equal(invalidations,1);assert.equal(marker,1);assert.equal(one.generation(),1);assert.equal(other.generation(),0);
+  assert.equal((await one.connect(true)).verified,false);assert.equal((await other.inspect()).verified,true);
+  assert.equal(calls.includes('/api/login'),false);assert.equal(record.password,'fixture');
+});

@@ -29,7 +29,7 @@ function rows(value){
   if(!Array.isArray(items))throw Error();return items;
 }
 
-export function documentedBusiness({account,credential,requireVerified,allowed,confirm=async()=>false,root,request=globalThis.fetch,now=Date.now}){
+export function documentedBusiness({account,credential,requireVerified,allowed,confirm=async()=>false,root,request=globalThis.fetch,now=Date.now,sessionGeneration=()=>0}){
   const stash=new Map(),journal=path.join(root,'api-task-protection');
   async function verify(){
     if(!allowed())throw Error();
@@ -56,7 +56,9 @@ export function documentedBusiness({account,credential,requireVerified,allowed,c
     const t=matches[0];if(matches.length!==1||!states.has(t?.status)||typeof t?.targetDate!=='string')throw Error('task_snapshot_unavailable');
     return {status:t.status,targetDate:t.targetDate};
   }
-  async function run(args,signal){
+  async function run(args,externalSignal){
+    const generation=sessionGeneration();
+    const signal={get aborted(){return externalSignal.aborted||sessionGeneration()!==generation;}};
     if(args?.accountId!==account.id||!allowed()||signal.aborted)return {outcome:'unavailable'};
     try{
       const assigned=await verify();
@@ -64,7 +66,7 @@ export function documentedBusiness({account,credential,requireVerified,allowed,c
         const query=new URLSearchParams({page:args.page??1,size:args.size??20});
         if(typeof args.resource!=='string'||!routes.has('/'+args.resource)||!/^[1-9]\d{0,3}$/.test(query.get('page'))||!/^(?:[1-9]|[1-4]\d|50)$/.test(query.get('size')))return {outcome:'invalid'};
         if(args.id!==undefined){if(!idOK(args.id)||args.resource==='project-todos')return {outcome:'invalid'};query.set('id',args.id);}
-        const items=await read('/'+args.resource,query,assigned,signal);
+        const items=await read('/'+args.resource,query,assigned,externalSignal);
         if(signal.aborted||await verify()!==assigned)return {outcome:'unavailable'};
         if(items.length>Number(query.get('size')))return {outcome:'invalid_response'};
         const fields=['id','projectId','planId','projectNumber','title','name','subject','shortName','status','targetDate'];
@@ -80,7 +82,8 @@ export function documentedBusiness({account,credential,requireVerified,allowed,c
         for(const [key,value] of stash)if(now()>=value.expires)stash.delete(key);
         if(stash.size>=40)return {outcome:'busy'};
         const items=[];
-        for(const x of input){const before=await snapshot(x.id,assigned,signal);const after={...before,...x.changes};if(JSON.stringify(before)!==JSON.stringify(after))items.push({id:x.id,before,after,changes:{...x.changes}});}
+        for(const x of input){if(signal.aborted)return {outcome:'unavailable'};const before=await snapshot(x.id,assigned,externalSignal);const after={...before,...x.changes};if(JSON.stringify(before)!==JSON.stringify(after))items.push({id:x.id,before,after,changes:{...x.changes}});}
+        if(signal.aborted)return {outcome:'unavailable'};
         if(!items.length)return {outcome:'no_change'};
         const previewId=randomUUID();stash.set(previewId,{assigned,items,expires:now()+120000});
         return {outcome:'preview',previewId,items,atomicConflictProtection:false};
@@ -103,10 +106,10 @@ export function documentedBusiness({account,credential,requireVerified,allowed,c
           try{fs.writeFileSync(lock,JSON.stringify({previewId:args.previewId,accountId:account.id}),{flag:'wx'});}catch{results.push({id:item.id,outcome:'busy_or_needs_review'});continue;}
           let sent=false,accepted=false,outcome='not_sent',observed;
           try{
-            if(await verify()!==assigned||JSON.stringify(await snapshot(item.id,assigned,signal))!==JSON.stringify(item.before))outcome='changed';
+            if(await verify()!==assigned||signal.aborted||JSON.stringify(await snapshot(item.id,assigned,externalSignal))!==JSON.stringify(item.before))outcome='changed';
             else if(!signal.aborted&&now()<preview.expires){
               sent=true;
-              const r=await send('/tasks/update',null,assigned,signal,{id:item.id,changes:item.changes});
+              const r=await send('/tasks/update',null,assigned,externalSignal,{id:item.id,changes:item.changes});
               accepted=!r.redirected&&[200,201].includes(r.status);
               try{await r.body?.cancel();}catch{}
               if([400,401,403,404,409,412].includes(r.status))outcome='rejected';
@@ -117,7 +120,7 @@ export function documentedBusiness({account,credential,requireVerified,allowed,c
           finally{
             if(outcome==='unknown'){
               retainAccount=true;
-              try{if(!signal.aborted&&await verify()===assigned)observed=await snapshot(item.id,assigned,signal);}catch{}
+              try{if(!signal.aborted&&await verify()===assigned&&!signal.aborted)observed=await snapshot(item.id,assigned,externalSignal);}catch{}
               if(accepted&&observed&&Object.keys(item.changes).every(k=>observed[k]===item.after[k]))outcome='observed_unconfirmed';
               try{save(lock,{previewId:args.previewId,accountId:account.id,outcome});}catch{}
             }else fs.rmSync(lock,{force:true});
@@ -128,5 +131,5 @@ export function documentedBusiness({account,credential,requireVerified,allowed,c
       }finally{if(!retainAccount)fs.rmSync(accountPath,{force:true});}
     }catch(error){return {outcome:['api_denied','api_unavailable','task_snapshot_unavailable'].includes(error?.message)?error.message:'unavailable'};}
   }
-  return {run};
+  return {run,invalidate(){stash.clear();}};
 }

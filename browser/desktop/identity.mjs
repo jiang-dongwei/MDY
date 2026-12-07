@@ -1,12 +1,13 @@
 // The server's username is the login identity. The actor is its display name.
-export function profileIdentity(id,credentials,request,onChange,{observe}={}){
-  let switching=null;
+export function profileIdentity(id,credentials,request,onChange,{observe,initiallySignedOut=false}={}){
+  let switching=null,signedOut=initiallySignedOut,generation=0;
   function result(saved,site,session,message){
     return {accountId:id,expectedUsername:saved?.account||'',username:site?.username||'',actor:site?.actor||'',
       verified:session==='already_logged_in',session,message};
   }
   async function inspect(internal=false){
     if(switching&&internal!==true)throw Error('账号切换中，请稍后重试');
+    if(signedOut)return result(null,null,'logged_out','网站未登录');
     const saved=credentials();
     const site=await request('/api/session');
     if(switching&&internal!==true)throw Error('账号切换中，请稍后重试');
@@ -26,7 +27,7 @@ export function profileIdentity(id,credentials,request,onChange,{observe}={}){
       const info=await inspect(true);
       if(info.verified||info.session==='manual_verification'||!explicit&&info.session==='identity_mismatch')return info;
       const saved=credentials();
-      if(!saved?.account||!saved.password||(!explicit&&saved.enabled===false))return info;
+      if(signedOut||!saved?.account||!saved.password||(!explicit&&saved.enabled===false))return info;
       // The normal login endpoint replaces this partition's cookie. Logging out
       // first could invalidate the wrong user's session on a different window.
       try{await request('/api/login',{username:saved.account,password:saved.password,rememberDevice:true});}
@@ -58,10 +59,26 @@ export function profileIdentity(id,credentials,request,onChange,{observe}={}){
       if(observed?.outcome!=='verified')throw Error('未能绑定此账号，请在账号专用窗口登录');
       let remembered=false;
       if(remember){try{rememberLogin({account,password,enabled:true});remembered=true;}catch{/* Authenticated session remains valid. */}}
+      signedOut=false;
       await onChange();
       return {verified:true,remembered};
     })();
     try{return await switching;}finally{switching=null;}
   }
-  return {id,connect,inspect,requireVerified,signIn};
+  async function logout(invalidate,markSignedOut){
+    const before=await requireVerified();
+    if(switching)throw Error('账号切换中，请稍后重试');
+    switching=(async()=>{
+      const fresh=await inspect(true);
+      if(!fresh.verified||fresh.username!==before.username)throw Error('登录账号已变化');
+      markSignedOut();signedOut=true;generation++;
+      invalidate();
+      await request('/api/logout',{});
+      await onChange();
+      const after=await request('/api/session');
+      if(after?.username)throw Error('网站退出尚未确认');
+    })();
+    try{await switching;}finally{switching=null;}
+  }
+  return {id,connect,inspect,requireVerified,signIn,logout,generation:()=>generation};
 }

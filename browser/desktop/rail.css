@@ -89,6 +89,7 @@ output:empty, .session-result:empty { display: none; }
 .session-result span, .current-account, .scope-state { color: var(--accent); }
 .current-account, .scope-state { font-size: 11px; }
 .account-list { display: grid; gap: 3px; }
+.account-picker { color: var(--accent); padding: 4px 0; }
 .connection-main, .connection-options { display: grid; gap: 7px; }
 .connection-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .connection-heading .scope-state { flex-shrink: 0; }

@@ -26,7 +26,7 @@ async function json(response){
 
 export function officialIssuance({account,credential,requireVerified,allowed,watchSession,request,confirm,onPrepared=()=>{},now=Date.now}){
   const journal=path.join(account.dir,'official-issuance.json');
-  let pending=null,busy=false;
+  let pending=null,busy=false,generation=0;
   function previous(){
     try{const {status}=read(journal);return stable.has(status)?status:'unknown';}
     catch(error){return error.code==='ENOENT'?null:'unknown';}
@@ -78,10 +78,11 @@ export function officialIssuance({account,credential,requireVerified,allowed,wat
   async function approve(id){
     if(!permitted()||busy||!status().pending||pending.id!==id)return {outcome:'not_pending'};
     const entry=pending;pending=null;busy=true;
+    const current=generation;
     let watcher,dispatched=false;
     try{
       watcher=watchSession();
-      const valid=()=>!watcher.signal.aborted&&permitted();
+      const valid=()=>current===generation&&!watcher.signal.aborted&&permitted();
       if(!await confirm(entry)||now()>=entry.expires||!valid())return {outcome:'cancelled'};
       const outcome=await credential.capture(account,async()=>{
         if(await username()!==entry.username||!valid()||now()>=entry.expires)return {status:'identity_changed'};
@@ -108,5 +109,5 @@ export function officialIssuance({account,credential,requireVerified,allowed,wat
     }catch{return {outcome:'storage_failed'};}
     finally{busy=false;}
   }
-  return {mcp,status,approve,acknowledge};
+  return {mcp,status,approve,acknowledge,invalidate(){pending=null;generation++;}};
 }
