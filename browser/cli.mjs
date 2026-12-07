@@ -10,7 +10,9 @@ import {serve} from './modules/service.mjs';
 const [op,arg]=process.argv.slice(2);
 async function detached(file,args) {
   const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
-  const child=spawn(file,args,{cwd:home,env,detached:true,windowsHide:true,stdio:'ignore'});
+  // On Windows windowsHide also sets SW_HIDE for a GUI executable. Electron
+  // decides itself whether this profile opens a window or stays in the background.
+  const child=spawn(file,args,{cwd:home,env,detached:true,stdio:'ignore'});
   await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
   child.unref();return child;
 }

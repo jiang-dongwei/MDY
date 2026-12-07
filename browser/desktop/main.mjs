@@ -158,7 +158,7 @@ async function updates(){if(checking)return checking;checking=(async()=>{
 function spawnAccount(pid,background=false){
   const args=[pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
   const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
-  const child=spawn(process.execPath,args,{cwd:home,env,detached:true,stdio:'ignore',windowsHide:true});
+  const child=spawn(process.execPath,args,{cwd:home,env,detached:true,stdio:'ignore'});
   child.once('error',e=>log('账号窗口未能打开：'+e.message));child.unref();
 }
 async function windowIdentity(a,login=false){
