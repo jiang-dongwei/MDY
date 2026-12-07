@@ -871,7 +871,10 @@ def smoke(args, directory, report):
                     for a, p in profiles.items():
                         (p / "qa-close").unlink()
                     f.available = False  # Do not prepare the update anew during the rollback verification.
-                    run(home / "MDYPlan.exe", "--rollback")
+                    # The rollback launcher delegates to a detached GUI. Do not
+                    # capture stdio: an inherited pipe could wait for that GUI to exit.
+                    require(start(home / "MDYPlan.exe", "--rollback").wait(timeout=20) == 0,
+                            "Isolated fixed launcher reported a rollback failure")
                     require(pointer("current") == baseline and pointer("previous") == target,
                             "Isolated rollback did not select released baseline")
                     rolled = until("Original browser did not reopen on rollback", lambda: expected_process(foreground, baseline))
