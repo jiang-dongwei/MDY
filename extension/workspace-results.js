@@ -1,0 +1,94 @@
+import {fail} from './core.js';
+import {commissionRead,workspacePath} from './workspace.js';
+
+function requireData(condition,description){
+  if(!condition)fail('INVALID_SITE_DATA',description);
+}
+
+function localPage(items,{page=1,size}){
+  const total=items.length;
+  page=Math.min(page,Math.max(1,Math.ceil(total/size)));
+  return {items:items.slice((page-1)*size,page*size),total,page,pageSize:size,scope:'server_returned_visible_list'};
+}
+
+function requestPage(rows,params){
+  requireData(Array.isArray(rows),'审核接口未返回当前账号可见的申请列表');
+  const {kind,status}=params,q=(params.q||'').trim().toLocaleLowerCase('zh-CN');
+  const filtered=rows.filter(row=>{
+    if(kind&&row.kind!==kind||status&&row.status!==status)return false;
+    if(!q)return true;
+    const p=row.payload||{};
+    return [p.taskNumber,p.planNumber,p.shortName,p.title,p.subject,p.boardName,p.referenceNumber,row.applicant,row.reviewer]
+      .some(value=>String(value||'').toLocaleLowerCase('zh-CN').includes(q));
+  });
+  return localPage(filtered,{size:100,...params});
+}
+
+function boardPage(data,params){
+  requireData(data?.categories&&typeof data.categories==='object'&&!Array.isArray(data.categories)&&Array.isArray(data.items),
+    '板卡接口未返回类别和记录列表');
+  const q=(params.q||'').trim().toLowerCase();
+  const filtered=data.items.filter(row=>(!params.kind||row.kind===params.kind)&&
+    (!q||[row.number,...(row.versions||[]).map(v=>v.name)].some(name=>String(name??'').toLowerCase().includes(q))));
+  return {...localPage(filtered,{size:50,...params}),categories:data.categories};
+}
+
+const amount=value=>Number.isSafeInteger(value)&&value>=0;
+function commissionSummary(data,projectId){
+  requireData(data?.p?.id===projectId&&Array.isArray(data.items)&&Array.isArray(data.versions)&&Array.isArray(data.keys),
+    '项目提成接口未返回对应项目的分配信息');
+  const moneyFields=['total','retention','paid','held','remaining','available'];
+  const implemented=data.items.map(item=>{
+    requireData(moneyFields.every(field=>Number.isSafeInteger(item?.[field])),'已实施的分配金额格式未核实');
+    return {key:item.key,label:item.label,owner:item.owner,...Object.fromEntries(moneyFields.map(field=>[field,item[field]]))};
+  });
+  const customer=data.p.kind==='customer';
+  const versions=data.versions.map(version=>{
+    requireData(Array.isArray(version?.data?.items),'分配单未返回已核实格式的项目');
+    const items=version.data.items.map(item=>{
+      requireData(amount(item?.total)&&Array.isArray(item.stages),'分配单未返回已核实格式的金额和分期');
+      const retention=Math.round(item.total*.1),regular=item.total-retention;
+      let basisPoints=0;
+      const installments=item.stages.map((stage,index)=>{
+        requireData(amount(stage?.share),'分配单分期比例格式未核实');
+        const previous=Math.round(regular*basisPoints/10000);
+        basisPoints+=stage.share;
+        const limit=Math.round(regular*basisPoints/10000);
+        const node=data.keys.find(key=>key.id===stage.node);
+        return {period:index+1,periodAmount:limit-previous,cumulativeAmount:limit,cumulativeShareBasisPoints:basisPoints,
+          ...(item.key==='lead'?{}:{keyNode:stage.evidence||node?.name||stage.node||null}),
+          ...(customer?{collectionThreshold:stage.threshold,collectionThresholdUnit:stage.mode==='amount'?'fen':'sales_basis_points'}:{})};
+      });
+      return {key:item.key,label:item.label,owner:item.owner,total:item.total,regular,retention,installments};
+    });
+    return {id:version.id,status:version.status,itemCount:items.length,total:items.reduce((n,item)=>n+item.total,0),
+      retention:items.reduce((n,item)=>n+item.retention,0),items};
+  });
+  return {projectId,projectKind:data.p.kind,currency:'CNY',amountUnit:'fen',implemented,versions};
+}
+
+export async function readWorkspace(request,op,params,session){
+  let data;
+  try{data=await request(workspacePath(op,params));}
+  catch(error){
+    // The website's error text for this endpoint is also private; keep only its classification.
+    if(op===commissionRead)fail(error.code||'SERVER_ERROR','当前账号未能读取该项目的提成分配');
+    throw error;
+  }
+  if(op===commissionRead){
+    const latest=await request('/api/session');
+    if(latest?.actor!==session.actor||latest.username!==session.username||latest.mustChangePassword)
+      fail('HISTORY_CONTEXT_MISMATCH','账号状态发生变化，未返回提成分配信息');
+    return commissionSummary(data,params.projectId);
+  }
+  if(op==='records.requestPage')return requestPage(data,params);
+  if(op==='records.boardPage')return boardPage(data,params);
+  if(op==='records.projectCodex'&&params.id){
+    requireData(Array.isArray(data?.items),'站点未返回该项目的 Codex 明细');
+  }else if((op==='records.projectTodos'&&Object.keys(params).length)||['records.projectPage','records.taskPage','records.planPage','records.workPage','records.projectCodex'].includes(op)){
+    requireData(Array.isArray(data?.items)&&Number.isSafeInteger(data.total)&&data.total>=0&&
+      Number.isSafeInteger(data.page)&&data.page>0&&Number.isSafeInteger(data.pageSize??data.size)&&(data.pageSize??data.size)>0,
+      '站点没有返回该查询的分页结果；不能用旧的无分页列表推算筛选结果');
+  }
+  return data;
+}

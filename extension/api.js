@@ -1,5 +1,6 @@
 import {planAccess,readRelations} from './plan-relations.js';
-import {workspaceReads,workspacePath} from './workspace.js';
+import {workspaceReads} from './workspace.js';
+import {readWorkspace} from './workspace-results.js';
 import {recordReads,recordWrites,runRecord} from './records.js';
 import {edgePermission,permission,readPermission} from './permissions.js';
 import {inspectFlow,enforceFlow} from './flow-check.js';
@@ -101,7 +102,8 @@ export class ApiAdapter{
   if(method==='POST')try{await this.options.beforeSubmit?.();}catch(error){error.outcome='not_executed';throw error;}
   return this.request(path,method,body);
  },s,e);
- if(reads[op])return {data:await this.request(Object.hasOwn(workspaceReads,op)?workspacePath(op,p):reads[op]),serverVerified:true};
+ if(Object.hasOwn(workspaceReads,op))return {data:await readWorkspace(this.request,op,p,session),serverVerified:true};
+ if(reads[op])return {data:await this.request(reads[op]),serverVerified:true};
  if(['task.assign','task.updateStatus'].includes(op)){
  const planId=await this.resolve(t),items=await this.request('/api/work-tasks');
  const matches=items.filter(x=>x.planId===planId&&x.from===p.fromNodeId&&x.to===p.toNodeId);

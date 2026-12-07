@@ -1,4 +1,5 @@
 import {checkSchema,validateStep} from './validation.js';
+import {commissionRead} from './workspace.js';
 export const VERSION='5.4.0';
 export function fail(code,message=code){throw Object.assign(new Error(message),{code});}
 export function assert(ok,message){if(!ok)fail('INVALID_SCHEMA',message);}
@@ -49,6 +50,14 @@ export class Executor{
  await guard?.verify?.();const data=await this.dispatch(actual,e,batch||context);result.steps.push({id:s.id,status:'success',...data});result.summary.success++;}catch(err){result.steps.push({id:s.id,status:'failed',code:err.code||'INTERNAL_ERROR',message:err.message,...(err.targetId?{targetId:err.targetId}:{}),serverVerified:false,outcome:err.outcome||(['SCRIPT_TIMEOUT','SCRIPT_RUNTIME_ERROR','TIMEOUT_RESULT_UNKNOWN','NATIVE_DISCONNECTED_RESULT_UNKNOWN'].includes(err.code)?'unconfirmed':'not_executed'),...(err.diagnostic?{diagnostic:err.diagnostic}:{}),...(err.verification?{verification:err.verification}:{}),...(err.flowCheck?{flowCheck:err.flowCheck}:{})});result.summary.failed++;stop=!e.execution?.continueOnError;}}
  result.status=result.summary.failed?(result.summary.success?'partial_success':'failed'):'success';const partialRestore=result.steps.find(s=>['PARTIAL_UNDO','PARTIAL_REDO'].includes(s.code));if(partialRestore)result.status=partialRestore.code.toLowerCase();result.finishedAt=new Date().toISOString();
  if(this.hooks.after)try{result.historySummary=await this.hooks.after(e,result,batch||context);}catch(error){result.historySummary={unconfirmed:true,code:error.code||'HISTORY_STORAGE_FAILED',message:'网站执行结果见步骤；历史记录未完整保存，不能保证撤销。'};}
- if(e.mode!=='validate'&&e.mode!=='preview')await this.store.set(key,{signature,result:clean(result)});return result;
+ if(persist){
+  const privateReads=new Set(e.steps.filter(s=>s.op===commissionRead).map(s=>s.id));
+  const logged=privateReads.size?{...result,steps:result.steps.map(step=>{
+   if(!privateReads.has(step.id)||step.status!=='success')return step;
+   const {data,...status}=step;
+   return {...status,dataOmitted:'sensitive_read',notice:'金额不写入执行日志；如需查看最新明细，请发起新的只读查询。'};
+  })}:result;
+  await this.store.set(key,{signature,result:clean(logged)});
+ }return result;
  }
 }

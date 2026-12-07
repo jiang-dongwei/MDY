@@ -55,6 +55,86 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## plan.addOtherAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "assistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "assistant"
+  ],
+  "additionalProperties": false
+}
+```
+
+## plan.setBusinessAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "expectedBusiness": {
+      "type": "string"
+    },
+    "businessAssistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "expectedBusiness",
+    "businessAssistant"
+  ],
+  "additionalProperties": false
+}
+```
+
+## plan.addOtherAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "assistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "assistant"
+  ],
+  "additionalProperties": false
+}
+```
+
+## plan.setBusinessAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "expectedBusiness": {
+      "type": "string"
+    },
+    "businessAssistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "expectedBusiness",
+    "businessAssistant"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## plan.create
 
 ```json
@@ -1441,7 +1521,42 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 ```json
 {
   "type": "object",
-  "properties": {},
+  "properties": {
+    "page": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "columns": {
+      "type": "object",
+      "description": "稳定的原始列编号 → 精确候选值数组。空字符串选中空白单元格；空数组取消本列所有选择；省略该键清除本列筛选。",
+      "patternProperties": {
+        "^(0|[1-9][0-9]*)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnSort": {
+      "type": "string",
+      "pattern": "^(?:(0|[1-9][0-9]*):(asc|desc))?$",
+      "description": "原始列编号:asc 或 :desc；空字符串或省略恢复默认排序。"
+    },
+    "projectNumber": {
+      "type": "string"
+    },
+    "pendingOnly": {
+      "type": "boolean"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }
@@ -1478,6 +1593,38 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
       "type": "string"
     },
     "assistantName": {
+      "type": "string"
+    },
+    "columns": {
+      "type": "object",
+      "description": "稳定的原始列编号 → 精确候选值数组。空字符串选中空白单元格；空数组取消本列所有选择；省略该键清除本列筛选。",
+      "patternProperties": {
+        "^(0|[1-9][0-9]*)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnSort": {
+      "type": "string",
+      "pattern": "^(?:(0|[1-9][0-9]*):(asc|desc))?$",
+      "description": "原始列编号:asc 或 :desc；空字符串或省略恢复默认排序。"
+    },
+    "planFilter": {
+      "enum": [
+        "",
+        "linked",
+        "unlinked"
+      ]
+    },
+    "coverage2": {
+      "type": "string"
+    },
+    "statsGroup": {
       "type": "string"
     }
   },
@@ -1519,9 +1666,64 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     "assistantName": {
       "type": "string"
     },
+    "columns": {
+      "type": "object",
+      "description": "稳定的原始列编号 → 精确候选值数组。空字符串选中空白单元格；空数组取消本列所有选择；省略该键清除本列筛选。",
+      "patternProperties": {
+        "^(0|[1-9][0-9]*)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnSort": {
+      "type": "string",
+      "pattern": "^(?:(0|[1-9][0-9]*):(asc|desc))?$",
+      "description": "原始列编号:asc 或 :desc；空字符串或省略恢复默认排序。"
+    },
+    "planFilter": {
+      "enum": [
+        "",
+        "linked",
+        "unlinked"
+      ]
+    },
+    "coverage2": {
+      "type": "string"
+    },
+    "statsGroup": {
+      "type": "string"
+    },
     "projectId": {
       "type": "string",
       "minLength": 1
+    },
+    "projectKind": {
+      "enum": [
+        "",
+        "internal",
+        "customer"
+      ]
+    },
+    "field": {
+      "enum": [
+        "created",
+        "updated",
+        "completed"
+      ]
+    },
+    "month": {
+      "type": "string"
+    },
+    "from": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
     }
   },
   "required": [],
@@ -1561,6 +1763,54 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     },
     "assistantName": {
       "type": "string"
+    },
+    "columns": {
+      "type": "object",
+      "description": "稳定的原始列编号 → 精确候选值数组。空字符串选中空白单元格；空数组取消本列所有选择；省略该键清除本列筛选。",
+      "patternProperties": {
+        "^(0|[1-9][0-9]*)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnSort": {
+      "type": "string",
+      "pattern": "^(?:(0|[1-9][0-9]*):(asc|desc))?$",
+      "description": "原始列编号:asc 或 :desc；空字符串或省略恢复默认排序。"
+    },
+    "assistant": {
+      "type": "string"
+    },
+    "priority": {
+      "enum": [
+        "",
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "group": {
+      "enum": [
+        "project",
+        "owner"
+      ]
+    },
+    "sort": {
+      "enum": [
+        "updated-desc",
+        "updated-asc",
+        "owner-asc",
+        "owner-desc",
+        "number-asc",
+        "number-desc",
+        "title-asc",
+        "title-desc"
+      ]
     }
   },
   "required": [],
@@ -1600,6 +1850,49 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     },
     "assistantName": {
       "type": "string"
+    },
+    "columns": {
+      "type": "object",
+      "description": "稳定的原始列编号 → 精确候选值数组。空字符串选中空白单元格；空数组取消本列所有选择；省略该键清除本列筛选。",
+      "patternProperties": {
+        "^(0|[1-9][0-9]*)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnSort": {
+      "type": "string",
+      "pattern": "^(?:(0|[1-9][0-9]*):(asc|desc))?$",
+      "description": "原始列编号:asc 或 :desc；空字符串或省略恢复默认排序。"
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "projectKind": {
+      "enum": [
+        "",
+        "internal",
+        "customer",
+        "unassigned"
+      ]
+    },
+    "executor": {
+      "type": "string"
+    },
+    "month": {
+      "type": "string"
+    },
+    "from": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
     }
   },
   "required": [],
@@ -1628,6 +1921,13 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     },
     "to": {
       "type": "string"
+    },
+    "projectKind": {
+      "enum": [
+        "",
+        "internal",
+        "customer"
+      ]
     }
   },
   "required": [],
@@ -1660,9 +1960,143 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     },
     "to": {
       "type": "string"
+    },
+    "projectKind": {
+      "enum": [
+        "",
+        "internal",
+        "customer"
+      ]
     }
   },
   "required": [],
+  "additionalProperties": false
+}
+```
+
+## records.requestPage
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "page": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "q": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "",
+        "project",
+        "task"
+      ]
+    },
+    "status": {
+      "enum": [
+        "",
+        "pending",
+        "approved",
+        "rejected"
+      ]
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
+```
+
+## records.boardPage
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "page": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "kind": {
+      "type": "string"
+    },
+    "q": {
+      "type": "string"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
+```
+
+## records.projectCodex
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "page": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "q": {
+      "type": "string"
+    },
+    "columns": {
+      "type": "object",
+      "description": "稳定的原始列编号 → 精确候选值数组。空字符串选中空白单元格；空数组取消本列所有选择；省略该键清除本列筛选。",
+      "patternProperties": {
+        "^(0|[1-9][0-9]*)$": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnSort": {
+      "type": "string",
+      "pattern": "^(?:(0|[1-9][0-9]*):(asc|desc))?$",
+      "description": "原始列编号:asc 或 :desc；空字符串或省略恢复默认排序。"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
+```
+
+## records.commissionSummary
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!(?:my-tasks|review-queue)$)[A-Za-z0-9_-]+$"
+    }
+  },
+  "required": [
+    "projectId"
+  ],
   "additionalProperties": false
 }
 ```

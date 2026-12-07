@@ -83,7 +83,18 @@ export function checkSchema(schema,value,path='$'){
  if(schema.type){const actual=Array.isArray(value)?'array':value===null?'null':typeof value;if(schema.type==='integer'?!Number.isInteger(value):actual!==schema.type)invalid(path);}
  if(typeof value==='number'&&(!Number.isFinite(value)||schema.minimum!==undefined&&value<schema.minimum||schema.maximum!==undefined&&value>schema.maximum))invalid(path);
  if(schema.minLength!==undefined&&value.length<schema.minLength)invalid(path);
- if(schema.type==='object'){for(const key of schema.required||[])if(!Object.hasOwn(value,key))invalid(path+'.'+key);for(const[k,v]of Object.entries(value)){if(['__proto__','prototype','constructor'].includes(k))invalid(path+'.'+k);if(schema.properties?.[k])checkSchema(schema.properties[k],v,path+'.'+k);else if(schema.additionalProperties===false)invalid(path+'.'+k);}}
+ if(schema.pattern!==undefined&&typeof value==='string'&&!new RegExp(schema.pattern).test(value))invalid(path);
+ if(schema.type==='object'){
+  for(const key of schema.required||[])if(!Object.hasOwn(value,key))invalid(path+'.'+key);
+  for(const [key,v] of Object.entries(value)){
+   const name=path+'.'+key;
+   if(['__proto__','prototype','constructor'].includes(key))invalid(name);
+   let known=!!schema.properties&&Object.hasOwn(schema.properties,key);
+   if(known)checkSchema(schema.properties[key],v,name);
+   for(const [pattern,rule] of Object.entries(schema.patternProperties||{}))if(new RegExp(pattern).test(key)){known=true;checkSchema(rule,v,name);}
+   if(!known&&schema.additionalProperties===false)invalid(name);
+  }
+ }
  if(schema.type==='array'){if(schema.minItems!==undefined&&value.length<schema.minItems||schema.maxItems!==undefined&&value.length>schema.maxItems)invalid(path);if(schema.uniqueItems&&new Set(value.map(x=>JSON.stringify(x))).size!==value.length)invalid(path);if(schema.items)value.forEach((v,i)=>checkSchema(schema.items,v,path+'['+i+']'));}
  return value;
 }
