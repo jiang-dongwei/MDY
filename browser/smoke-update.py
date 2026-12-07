@@ -272,7 +272,9 @@ candidate_probe = r"""
       return {width:rail.getBoundingClientRect().width,controls:[...rail.querySelectorAll('button')].map(b=>b.dataset.op)};
     })()`);
     if(chrome.width!==52||chrome.controls.join()!=='connect,accounts,preferences,copyDom,guide,updates,settings,github')throw Error('Unexpected rail controls');
-    for(const [op,val] of [['feedback',{action:'status'}],['feedbackToggle',true],['panel','feedback']]){
+    const retiredOps=[['feedback',{action:'status'}],['feedbackToggle',true],['panel','feedback']];
+    if(newerThanLocalPreferences)retiredOps.push(['prefsRetry',null],['prefsToken','fixture-only']);
+    for(const [op,val] of retiredOps){
       await win.webContents.executeJavaScript('window.desk.action('+JSON.stringify(op)+','+JSON.stringify(val)+').then(()=>false,()=>true)').then(denied=>{
         if(!denied)throw Error('Removed IPC is still callable');
       });
@@ -282,7 +284,12 @@ candidate_probe = r"""
     if(await panel.webContents.executeJavaScript('/反馈|上报|mdy_feedback|上传回报|总结并/.test(document.querySelector("#body").textContent)'))throw Error('Retired guide text');
     openPanel('preferences',false);
     await panel.webContents.executeJavaScript('show("preferences")');
-    if(!await panel.webContents.executeJavaScript('document.querySelector("#body textarea").value==="保留我的数字回复"&&!document.querySelector("#body input[type=checkbox]").checked'))throw Error('Preference editor or saved choice lost');
+    const preferenceView=await panel.webContents.executeJavaScript(`({text:document.querySelector('#body textarea').value,
+      notice:document.querySelector('#body').textContent,inputs:document.querySelectorAll('#body input').length,
+      share:document.querySelector('#body input[type=checkbox]')?.checked})`);
+    if(preferenceView.text!=='保留我的数字回复' || (newerThanLocalPreferences
+      ? preferenceView.inputs!==0||!preferenceView.notice.includes('仅保存在本机，不会上传')
+      : preferenceView.share!==false))throw Error('Preference editor or saved choice lost');
     hidePanel();
     save(path.join(home,'workspace-access.json'),{ids:[p.id]});
     const loggedOut=await actions('connectSession',p.id);
@@ -399,7 +406,11 @@ try:
     if version == '0.9.13':
         assert not any(word in init['instructions'] for word in ['总结并', '上传回报', '提交回报'])
     prefs=request_tool('mdy_preferences',{'action':'read'},201)
-    assert prefs['text']=='保留我的数字回复' and prefs['revision']==7 and not prefs['share'], prefs
+    local_preferences = tuple(map(int, version.split('.'))) >= (0,9,15)
+    if local_preferences:
+        assert prefs=={'text':'保留我的数字回复','revision':7,'destination':'仅本机'}, prefs
+    else:
+        assert prefs['text']=='保留我的数字回复' and prefs['revision']==7 and not prefs['share'], prefs
     assert_legacy_untouched()
     assert 'site.permissions' in new_tools['mdy_site']['inputSchema']['properties']['op']['enum']
     if args.previous_installer:
@@ -456,7 +467,8 @@ if args.previous_installer:
       if(url.pathname.startsWith('/api/'))return Response.json""")
     assert source.count('  win=new BrowserWindow(')==1 and source.count('await evaluate();')==1
     candidate_main.write_text(source.replace('  win=new BrowserWindow(',test_login+'  win=new BrowserWindow(')
-        .replace('boot().catch(e=>',offline_guard+'\nboot().catch(e=>').replace('await evaluate();','await evaluate();'+candidate_probe),encoding='utf-8')
+        .replace('boot().catch(e=>',offline_guard+'\nboot().catch(e=>').replace('await evaluate();','await evaluate();'+
+            '\n    const newerThanLocalPreferences='+json.dumps(local_preferences)+';\n'+candidate_probe),encoding='utf-8')
     proof=root/'candidate-smoke.json'
     for stage in [1,2]:
         (profile/'qa-close').unlink(missing_ok=True)

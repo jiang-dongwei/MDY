@@ -44,7 +44,7 @@ cards.set('guide',async()=>{
     note('修改前核对账号、编号和改前改后值。本轮提示「1＝提交」时，回复 1，再让 AI 回读结果。');
   }else{
     note('复制：打开目标计划站网页，点侧栏「复制」。看到「网页 DOM 已复制」后，可用 Ctrl+V 粘贴完整网页 HTML。');
-    note('偏好：保存个人习惯。开启 GitHub 同步后，内容会出现在公开 Issue。');
+    note('偏好：个人习惯仅保存在本机，不会上传。');
     note('下载：从网页下载文件，无需 MCP；地址栏旁的「下载」可查看进度和保存位置。');
     note('AI 工具：mdy_site → site.permissions 核对权限，mdy_receipt 用原任务编号查回执。');
     note('设置：更换配色、隐藏旧计划栏。');

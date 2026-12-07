@@ -20,8 +20,7 @@ import {shellStatePublisher} from './shell-state.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
-import {publicPrefs,preferences,syncPreferences} from '../modules/preferences.mjs';
-import {github,setToken} from './github.mjs';
+import {readPreferences,savePreferences} from '../modules/preferences.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
 const guideAddress='mdy://guide/';
 const newTabPage='https://www.google.com/';
@@ -303,10 +302,8 @@ async function actions(op,value){
       try{return await windowIdentity(a,login);}
       catch(error){return {accountId:a.id,verified:false,session:login?'verification_failed':'unavailable',message:error.message};}
     }
-    case 'prefsRead':return publicPrefs();
-    case 'prefsSave':{const draft=await preferences({action:'propose',text:value.text,share:value.share,revision:value.revision});await preferences({action:'confirm',approval:'保存并同步',proposalId:draft.proposalId});await syncPreferences(github);return publicPrefs();}
-    case 'prefsToken':setToken(value);await syncPreferences(github);return publicPrefs();
-    case 'prefsRetry':await syncPreferences(github);return publicPrefs();
+    case 'prefsRead':return readPreferences();
+    case 'prefsSave':return savePreferences(value);
     case 'connect':{
       if(!Array.isArray(value))throw Error('请选择账号');
       if(!value.length){save(path.join(home,'workspace-access.json'),{ids:[]});return {sessions:[],registered:false};}
@@ -441,6 +438,7 @@ async function boot(){
     catch(error){failedSwitch=error.message;}
     if(failedSwitch)log('未切换成功：'+failedSwitch);
   }
+  await readPreferences().catch(()=>log('暂未读取本机个人偏好'));
   writeLife();log(hidden?'后台账号已启动':'浏览器已启动');booted=true;
   if(!qa&&!hidden){win.show();if(failedSwitch)openPanel('accounts');else if(restoreGuide)openPanel('guide');}
   if(process.argv.includes('--launch-group'))restoreAccounts(process.argv);
@@ -448,8 +446,8 @@ async function boot(){
   ready(process.argv);
   for(const args of pendingLaunches)reopen(args);
   timers.push(setInterval(()=>{const stop=fs.existsSync(retired())?read(retired()):null;if(stop?.pid===process.pid){if(stop.restart)saveTabs();app.quit();}else if(hidden&&owner&&!alive(owner))app.quit();},500));
-  if(!hidden){updates();syncPreferences(github).catch(()=>{});}
-  timers.push(setInterval(()=>{if(!hidden)syncPreferences(github).catch(()=>{});},30000));timers.push(setInterval(()=>{if(!hidden)updates();},5*60*1000));
+  if(!hidden)updates();
+  timers.push(setInterval(()=>{if(!hidden)updates();},5*60*1000));
   fs.watchFile(themePath,{interval:700,persistent:false},broadcast);
   timers.push(setInterval(maybeNotify,5000));
   if(qa){const qaFile=path.join(p.dir,'qa-ui.json');

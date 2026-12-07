@@ -6,61 +6,75 @@ import {object,text} from './domains.mjs';
 const legacyFile=path.join(home,'preferences.json');
 const scopedLegacy=path.join(home,'preferences',...settings.repository.split('/'),'state.json');
 const file=path.join(home,'personal-preferences.json'),lock=file+'.lock';
-export const defaultPreference='需要我选择或确认时，请列出简短的数字选项。即使只有一个选项，也支持我回复 1 执行。数字只对应当前对话中最近一组尚未回答的选项。';
-const destination='https://github.com/'+settings.repository+'/issues';
-export const preferenceTool={name:'mdy_preferences',description:'读取本机偏好或提出完整的新文本。仅编辑个人偏好，通用规则只读。展示全文和保存位置后用本轮确认保存。',inputSchema:object({action:{enum:['read','propose','confirm']},text:{type:'string',maxLength:4000},share:{type:'boolean'},revision:{type:'integer',minimum:0},proposalId:text,approval:text},['action'])};
-function state(){
-  if(fs.existsSync(file)){
-    const s=read(file);
-    if(s.repository!==settings.repository)return {text:s.text,revision:s.revision,share:false,sync:'仅本机'};
-    return s;
-  }
-  const prior=[scopedLegacy,legacyFile].find(f=>fs.existsSync(f));
-  const legacy=prior?read(prior):null;
-  const share=legacy?legacy.share===true:true;
-  return {text:legacy?.text||defaultPreference,revision:0,share,sync:share?'保存后同步':'仅本机'};
+export const defaultPreference='需要我选择或确认时，请列出最短的数字选项。即使只有一个选项，也支持我回复 1 执行。数字只对应当前对话里最近一个未回答的选项。';
+const destination='仅本机',localNotice='个人偏好仅保存在本机，不会上传。';
+export const preferenceTool={name:'mdy_preferences',description:'读取本机个人偏好或提出完整的新文本。通用规则只读。展示全文及仅保存到本机的说明后，用本轮数字确认保存。个人偏好不会上传。',inputSchema:object({action:{enum:['read','propose','confirm']},text:{type:'string',maxLength:4000},share:{type:'boolean',deprecated:true,description:'仅兼容旧客户端；此参数已失效，偏好不会上传。'},revision:{type:'integer',minimum:0},proposalId:text,approval:text},['action'])};
+const validRevision=n=>Number.isSafeInteger(n)&&n>=0;
+function stored(){
+  const source=[file,scopedLegacy,legacyFile].find(f=>fs.existsSync(f));
+  return {source,record:source?read(source)??{}:{}};
 }
-async function modify(fn){
+function state(record){
+  return {...record,text:typeof record.text==='string'?record.text:defaultPreference,
+    revision:validRevision(record.revision)?record.revision:0};
+}
+const localView=({text,revision})=>({text,revision,destination});
+function writeLocal(s){
+  // Keep old records and Issue identifiers intact, but disable sharing even if 0.9.14 is restored.
+  s.repository??=settings.repository;
+  s.share=false;s.sync=destination;
+  if(s.draft?.share===true)s.draft={...s.draft,share:false};
+  save(file,s);
+}
+async function withLock(fn){
   fs.mkdirSync(path.dirname(file),{recursive:true});let fd;
   for(let i=0;i<30;i++){try{fd=fs.openSync(lock,'wx');break;}catch(e){if(e.code!=='EEXIST')throw e;try{if(Date.now()-fs.statSync(lock).mtimeMs>60000)fs.unlinkSync(lock);}catch{}await new Promise(ok=>setTimeout(ok,50));}}
   if(fd===undefined)throw Error('偏好正由其他窗口保存，请重试');
-  try{const s=state();const result=fn(s);s.repository=settings.repository;save(file,s);return result;}finally{fs.closeSync(fd);fs.rmSync(lock,{force:true});}
+  try{return fn();}finally{fs.closeSync(fd);fs.rmSync(lock,{force:true});}
 }
-export function publicPrefs(){const s=state();return {text:s.text,revision:s.revision,share:s.share===true,status:s.sync||'尚未同步',destination,url:s.issue?'https://github.com/'+settings.repository+'/issues/'+s.issue:null};}
-function validateText(value){
-  if(typeof value!=='string'||!value.trim()||value.length>4000)throw Error('请保留至少一条个人偏好，最多 4000 字');
-  if(/(?:github_pat_|gh[pousr]_|sk-[A-Za-z0-9_-]{12}|bearer\s+[\w.-]{8}|(?:密码|password|token|api[_ -]?key)\s*[:=：]\s*\S|[A-Z]:[\\/]|https?:\/\/|(?:TSK|PRJ)-\d{4,}|[\w.+-]+@[\w.-]+\.[a-z]{2,})/i.test(value))throw Error('请移除账号凭据、链接、项目编号或本机路径，请填写操作习惯');
-  return value.trim();
-}
-export async function preferences(a){
-  if(a.action==='read')return publicPrefs();
-  return modify(s=>{
-    if(a.action==='propose'){
-      if(a.revision!==s.revision)throw Error('偏好已变化，请先重新读取');
-      s.draft={share:a.share??s.share??false,id:randomUUID(),text:validateText(a.text),revision:s.revision,expires:Date.now()+300000};
-      return {proposalId:s.draft.id,text:s.draft.text,destination:s.draft.share?destination:'仅本机',menu:s.draft.share?'1 保存并同步以上全文到公开 GitHub Issue；2 跳过':'1 保存以上个人偏好到本机；2 跳过'};
-    }
-    if(a.action!=='confirm'||!['1','保存并同步'].includes(a.approval)||!s.draft||s.draft.id!==a.proposalId||s.draft.revision!==s.revision||s.draft.expires<Date.now())throw Error('需要当前有效预览及本轮明确确认');
-    s.text=s.draft.text;s.share=s.draft.share;s.repository=settings.repository;delete s.draft;s.revision++;s.key||=randomUUID();s.sync=s.share?'等待同步':'仅本机';
-    return {saved:true,revision:s.revision,status:s.sync};
+const needsMigration=({source,record})=>source&&(source!==file||record.share!==false||record.sync!==destination||record.draft?.share===true||typeof record.text!=='string'||!validRevision(record.revision));
+export async function readPreferences(){
+  const snapshot=stored();
+  if(!needsMigration(snapshot))return localView(state(snapshot.record));
+  return withLock(()=>{
+    const latest=stored(),s=state(latest.record);
+    if(needsMigration(latest))writeLocal(s);
+    return localView(s);
   });
 }
-export async function syncPreferences(api){
-  const initial=state();if(!initial.share||!initial.key||initial.sync==='已同步')return;
-  const lease=randomUUID();
-  const claimed=await modify(s=>{if(!s.share||s.sync==='已同步'||s.until>Date.now())return false;s.lease=lease;s.until=Date.now()+240000;return true;});
-  if(!claimed)return;
-  const snap=state();if(!snap.share)return;let number=snap.issue,result;
-  try{
-    const marker='<!-- mdy-preferences:'+snap.key+' -->';
-    const body=marker+'\n\n'+(snap.text||'偏好已清空。').split('\n').map(line=>'> '+line.replace(/@/g,'＠')).join('\n');
-    const resource='/repos/'+settings.repository+'/issues';
-    if(!number){const user=await api('GET','/user');for(let page=1;!number;page++){
-      const rows=await api('GET',resource+'?state=all&per_page=100&creator='+encodeURIComponent(user.login)+'&page='+page);
-      number=rows.find(r=>!r.pull_request&&r.body?.startsWith(marker))?.number;if(rows.length<100)break;
-    }}
-    const r=number?await api('PATCH',resource+'/'+number,{body}):await api('POST',resource,{title:'MDY 使用偏好',body});
-    if(!Number.isInteger(r.number)||r.body!==body)throw Error('回读未匹配');number=r.number;result='已同步';
-  }catch(e){result=e.message==='需要登录 GitHub'?'待登录 GitHub':'待重试';}
-  await modify(s=>{if(s.lease!==lease)return;if(number)s.issue=number;s.sync=!s.share?'仅本机':s.revision===snap.revision?result:'等待同步';delete s.lease;delete s.until;});
+function modify(fn){
+  return withLock(()=>{
+    const s=state(stored().record),result=fn(s);writeLocal(s);return result;
+  });
+}
+function validateText(value){
+  if(typeof value!=='string'||!value.trim()||value.length>4000)throw Error('请保留至少一条个人偏好，最多 4000 字');
+  if(/(?:github_pat_|gh[pousr]_|sk-[A-Za-z0-9_-]{12}|bearer\s+[\w.-]{8}|(?:密码|password|token|api[_ -]?key)\s*[:=：]\s*\S|[A-Z]:[\\/]|https?:\/\/|(?:TSK|PRJ)-\d{4,}|[\w.+-]+@[\w.-]+\.[a-z]{2,})/i.test(value))throw Error('请移除账号凭据、链接、项目编号或本机路径，只写个人习惯');
+  return value.trim();
+}
+function checkRevision(s,revision){if(revision!==s.revision)throw Error('偏好已变化，请先重新读取');}
+function writeText(s,text){
+  if(s.revision===Number.MAX_SAFE_INTEGER)throw Error('偏好版本号已达上限');
+  s.text=text;s.revision++;delete s.draft;
+}
+export function savePreferences({text,revision}){
+  return modify(s=>{
+    checkRevision(s,revision);writeText(s,validateText(text));return localView(s);
+  });
+}
+export async function preferences(a){
+  const notice=a.share===true?'旧版共享选项（share=true）已忽略。'+localNotice:localNotice;
+  if(a.action==='read'){
+    const saved=await readPreferences();return a.share===true?{...saved,notice}:saved;
+  }
+  return modify(s=>{
+    if(a.action==='propose'){
+      checkRevision(s,a.revision);
+      s.draft={id:randomUUID(),text:validateText(a.text),revision:s.revision,expires:Date.now()+300000};
+      return {proposalId:s.draft.id,text:s.draft.text,destination,menu:'1 保存以上个人偏好到本机；2 跳过',notice};
+    }
+    if(a.action!=='confirm'||a.approval!=='1'||!s.draft||typeof s.draft.id!=='string'||s.draft.id!==a.proposalId||s.draft.revision!==s.revision||typeof s.draft.text!=='string'||!Number.isFinite(s.draft.expires)||s.draft.expires<=Date.now())throw Error('需要当前有效预览及本轮数字确认（1：仅保存到本机）');
+    writeText(s,s.draft.text);
+    return {saved:true,revision:s.revision,destination,notice};
+  });
 }
