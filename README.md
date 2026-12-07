@@ -1,8 +1,8 @@
 # MDY 计划站浏览器
 
-[**下载安装 Windows 版**](https://github.com/jiang-dongwei/MDY/releases/download/browser-v0.9.9/MDY-Plan-Browser-0.9.9-win-x64.exe)
+[**首次安装 Windows 版**](https://github.com/jiang-dongwei/MDY/releases/latest)
 
-双击安装包即可打开计划站。以后由浏览器自动检查更新。
+首次双击安装包即可打开计划站。已有客户端请通过右栏「更新」→「立即重启」升级，无需重新下载安装包。
 
 1. 打开计划站，用自己的账号登录。
 2. 点击右栏「连接」。只有一个账号时自动检测，多个账号时选择本次要使用的账号。
