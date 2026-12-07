@@ -57,7 +57,16 @@ gh repo view --json nameWithOwner,defaultBranchRef,url
 node tools/site-watch.mjs
 ```
 
-现有脚本比较七个公开JS资源的哈希：app、editor、cloud、progress、collaboration、assignees-ui、records-ui。退出码2代表资源变化，查看compatibility-report.json；网络异常不代表网站不兼容，也不代表检查通过。网络失败时记录错误和已完成步骤，不能用空结果覆盖基线。
+脚本匿名 GET 九个固定的公开资源：app.js、editor.js、cloud.js、progress.js、collaboration.js、assignees-ui.js、records-ui.js、workspace.html、workspace-ui-indexed.js。不跟随重定向。签名仍是按 `Response.text()` 解码后计算的 SHA-256，不改变原基线的算法。报告只写资源名、哈希、状态等元数据，不写响应正文、重定向地址或上游原始错误。
+
+| 退出码 | `status` | 如何处理 |
+| --- | --- | --- |
+| 0 | `unchanged` | 九项均成功采集并匹配已审查基线；仅静态哈希一致。 |
+| 1 | `monitor_error` | 基线缺失或无效时查看报告；若报告未生成，查看 Actions 日志排查脚本或运行环境。 |
+| 2 | `review_required` | 已完成采集。`changed` 是已入基线但哈希不匹配的资源；`unbaselined` 是成功采集但尚无已审查签名的资源。 |
+| 3 | `fetch_failed` | 至少一项采集失败（如网络、超时、HTTP、重定向或异常响应）。查看 `failed` 和逐项结果后重试；若报告同时有 `changed` 或 `unbaselined`，这些已取得的证据仍需复核。 |
+
+到 GitHub Actions → **Daily public site watch** → 对应运行的摘要查看分类，下载 `compatibility-report` 工件（本地为 `compatibility-report.json`）查看期望哈希、观测哈希和失败原因。定时和手动运行都不会创建或更新 Issue，也不会自动调用 Agent 修复。静态变化或采集失败都不是 MCP 故障证据；登录、API、写入/回读、MCP 回归结果须单独留证。
 
 维护AI还应根据当前HTML资源引用，检查相关HTML、CSS、score.js及新增本站脚本。只读下载到不公开的临时审查目录，与已审查版本比较。区分UI/选择器变化、API请求结构变化、权限/状态变化、评分或计算变化、新功能。不要将公司原始源码提交到公开仓库；公开报告只记录必要的哈希、变化摘要和测试结论。
 
@@ -65,7 +74,9 @@ node tools/site-watch.mjs
 
 检查评分变化时使用合成计划对照分数、扣分项、PERT、TE/TL、时差和关键边。新字段要核实含义、类型、必填性、权限和服务端回读；新按钮本身不是写权限证明。没有测试站时，写入正例只做本地模拟，不新建别人可见的测试计划。
 
-完成差异复核和必要回归后，才更新site-baseline.json。不得为让检测变绿直接执行--baseline。基线可更新的判断应记录在复核报告中，不需要逐次请用户拍板。
+只有在采集完整、能复核公开资源的具体变化并完成受影响契约的必要回归后，才手动编辑 `site-baseline.json`。记录 Actions 运行或本地报告时间、每项旧/新哈希（首次覆盖注明）、变更影响、通过的检查及未测范围。无法确认旧版、响应异常或必要回归证据不足时，保留该项基线，不用观测值直接替换。脚本是只读监测，已移除 `--baseline`；不要用覆盖基线来使 CI 变绿。编辑后重跑监测，核对其确实匹配复核过的签名。
+
+Issue #4 复核（2026-12-07）：历史运行 `47638837844` 的报告标记 `review_required`；新脚本用同一基线匿名采集九项，确认 `editor.js`、`cloud.js`、`assignees-ui.js`、`records-ui.js` 哈希不同，`workspace.html` 和 `workspace-ui-indexed.js` 尚无已审查基线，采集无失败。这些只是静态证据；没有完成足以接纳新基线的影响复核和回归，基线保持不变。
 
 ## 3. 自主修复UI、功能和适配
 
