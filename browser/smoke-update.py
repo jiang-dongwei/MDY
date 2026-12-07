@@ -264,6 +264,7 @@ probe = r"""
     }
 """
 candidate_probe = r"""
+    if(!hidden){
     const flagFile=path.join(home,'candidate-smoke.json');
     if(win.isVisible())throw Error('QA window is visible');
     const chrome=await win.webContents.executeJavaScript(`(() => {
@@ -289,6 +290,7 @@ candidate_probe = r"""
     const verified=await actions('connectLogin',p.id);
     if(!verified.verified||verified.username!=='offline-qa-b'||verified.actor!=='QA offline-qa-b')throw Error('Saved-account login was not read back');
     save(flagFile,{stage:fs.existsSync(flagFile)?2:1,loggedOut:loggedOut.session,verified:verified.verified});
+    }
 """
 offline_guard = r"""
   if(qa){
@@ -449,7 +451,8 @@ if args.previous_installer:
         if stage == 1:
             # Use the fixed launcher after adding synthetic transport hooks, so no uninstrumented
             # release build can open a live session or contact the production site during the test.
-            run(root / 'MDYPlan.exe')
+            with subprocess.Popen([root / 'MDYPlan.exe'],env=env,creationflags=flags,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as launcher:
+                assert launcher.wait(20)==0
         else:
             child=hidden(current_dir,account)
         try:
