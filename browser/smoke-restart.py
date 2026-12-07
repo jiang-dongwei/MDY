@@ -6,6 +6,7 @@ for loopback transport and renderer observations; both app versions still boot.
 """
 
 import argparse
+import base64
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -25,6 +26,7 @@ import uuid
 
 CLICK_TEXT = "立即重启"
 PREFERENCE = "Offline restart smoke: preserve my numbered replies."
+EDITED_PREFERENCE = "Offline restart smoke: show numbered replies after every save."
 SYSTEM = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
 
@@ -78,6 +80,7 @@ class ProcessHandle:
         self.api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         self.api.OpenProcess.restype = wintypes.HANDLE
         self.api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self.api.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
         self.api.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
                                                         wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
         self.api.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -94,6 +97,12 @@ class ProcessHandle:
         if not self.api.QueryFullProcessImageNameW(self.handle, 0, buf, ctypes.byref(size)):
             raise OSError(ctypes.get_last_error(), f"Query process image ({self.pid})")
         return Path(buf.value)
+
+    def exit_code(self):
+        code = wintypes.DWORD()
+        if not self.api.GetExitCodeProcess(self.handle, ctypes.byref(code)):
+            raise OSError(ctypes.get_last_error(), f"GetExitCodeProcess({self.pid})")
+        return code.value
 
     def close(self):
         self.api.CloseHandle(self.handle)
@@ -161,6 +170,7 @@ const qaRestartTimer=setInterval(async()=>{
   if(qaRestartBusy||!win||win.isDestroyed()||!views.size||!fs.existsSync(path.join(p.dir,'window.json')))return;
   qaRestartBusy=true;
   try{
+    if(fs.existsSync(path.join(p.dir,'qa-close'))){app.quit();return;}
     const requestFile=path.join(qaRestartRoot,'request.json');
     if(!fs.existsSync(requestFile))return;
     const q=read(requestFile);if(q.pid!==process.pid||q.key===qaRestartSeen)return;
@@ -171,6 +181,7 @@ const qaRestartTimer=setInterval(async()=>{
       const dom=await shell(qaRestartTabState), tab=views.get(active)?.webContents;
       const ipc=await shell(`window.desk.action('state').then(s=>({id:s.id,version:s.version,theme:s.theme.id,ready:s.ready,checkError:s.checkError,tabs:s.tabs.map(t=>t.url)}))`);
       result={pid:process.pid,image:process.execPath,argv:process.argv,qa,hidden,visible:win.isVisible(),dom,ipc,
+        hwnd:win.getNativeWindowHandle().readBigUInt64LE().toString(),focused:win.isFocused(),
         localPage:win.webContents.getURL(),site:tab?await tab.executeJavaScript(`({url:location.href,title:document.title,marker:document.querySelector('main')?.textContent})`):null};
     }else if(q.op==='navigate'){
       const data=JSON.stringify(q.url);
@@ -194,6 +205,24 @@ const qaRestartTimer=setInterval(async()=>{
         await panel.webContents.executeJavaScript(`(()=>{const b=[...document.querySelectorAll('#body button')].find(b=>b.textContent.trim()===${JSON.stringify(q.label)});
           if(!b||b.disabled)throw Error('Restart button disappeared'); b.click();})()`);
       }
+    }else if(q.op==='preferences'){
+      await shell(`(()=>{const b=document.querySelector('[data-op=preferences]');if(b.getAttribute('aria-expanded')!=='true')b.click();})()`);
+      const inspect=`(() => ({text:document.querySelector('#body textarea')?.value,
+        body:document.querySelector('#body').textContent,checks:document.querySelectorAll('#body input[type=checkbox]').length,
+        links:[...document.querySelectorAll('#body a')].map(a=>a.href),
+        buttons:[...document.querySelectorAll('#body button')].map(b=>b.textContent.trim()),
+        drawer:!document.querySelector('#drawer').hidden}))()`;
+      for(let i=0;i<60;i++){
+        result=await panel.webContents.executeJavaScript(inspect);
+        if(result.text!==undefined&&result.drawer)break;
+        await new Promise(r=>setTimeout(r,50));
+      }
+      if(q.text){
+        await panel.webContents.executeJavaScript(`(()=>{const field=document.querySelector('#body textarea');
+          field.value=${JSON.stringify(q.text)};field.dispatchEvent(new Event('input',{bubbles:true}));
+          const b=[...document.querySelectorAll('#body button')].find(b=>b.textContent.includes('保存'));
+          if(!b||b.disabled)throw Error('Preference save button is not actionable');b.click();})()`);
+      }
     }else throw Error('Unknown smoke request');
     save(path.join(qaRestartRoot,q.key+'.json'),{result});
   }catch(error){if(qaRestartSeen)save(path.join(qaRestartRoot,qaRestartSeen+'.json'),{error:String(error)});}
@@ -203,7 +232,7 @@ app.once('will-quit',()=>clearInterval(qaRestartTimer));
 """
 
 
-def instrument(version_dir, base, fail_target_boot=False):
+def instrument(version_dir, base, fail_target_boot=False, *, visible=False):
     """Apply only to the disposable copies while no renderer uses them."""
     files = ["browser/desktop/main.mjs", "browser/desktop/host.mjs",
              "extension/background.js", "extension/content.js", "browser/updates.mjs"]
@@ -214,11 +243,25 @@ def instrument(version_dir, base, fail_target_boot=False):
         source = original.replace("https://plan.fpgabbs.cn", base)
         if relative.endswith("main.mjs"):
             source = source.replace("https://www.google.com/", "about:blank")
+            if visible:
+                site = "new BrowserWindow({width:1380,"
+                require(source.count(site) == 1, "Cannot locate offscreen placement seam")
+                # Preserve shipping show/hide and activation logic, but leave the
+                # user's onscreen apps, taskbar and foreground window undisturbed.
+                source = source.replace(site, "new BrowserWindow({x:-30000,y:-30000,focusable:false,skipTaskbar:true,width:1380,")
             anchor = "boot().catch("
             require(source.count(anchor) == 1, "Cannot locate renderer probe insertion point")
             source = source.replace(anchor, f"""
 app.commandLine.appendSwitch('host-resolver-rules','MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');
 app.commandLine.appendSwitch('no-proxy-server');
+const qaOriginalFetch=globalThis.fetch;
+globalThis.fetch=(input,options)=>{{
+  const u=new URL(typeof input==='string'?input:input.url||input.href), fixture={json.dumps(base)};
+  if(u.protocol==='http:'&&u.hostname==='127.0.0.1')return qaOriginalFetch(input,options);
+  const route='/unexpected/'+u.host+u.pathname;
+  // Capture method and URL only, never real credentials or request bodies.
+  return qaOriginalFetch(fixture+route,{{method:options?.method||'GET',signal:options?.signal,headers:{{'X-QA-Version':settings.version}}}});
+}};
 {PROBE}
 {anchor}""")
             if fail_target_boot:
@@ -230,12 +273,13 @@ app.commandLine.appendSwitch('no-proxy-server');
 const offlineFetch=async(url,options)=>{{
   const u=new URL(url);const origin={json.dumps(base)};
   let route;
-  if(u.hostname==='api.github.com' || u.pathname.endsWith('/browser/distribution/release.json'))route='/updates/'+(u.search?'scan':'latest');
+  if(u.hostname==='api.github.com')route='/updates/'+(u.search?'scan':'latest');
+  else if(u.hostname==='raw.githubusercontent.com' && u.pathname.endsWith('/browser/distribution/release.json'))route='/updates/manifest';
   else if(u.hostname==='github.com')route='/installer';
   else if(u.hostname==='raw.githubusercontent.com' && u.pathname.endsWith('/browser/distribution/windows-update.exe'))route='/component';
   else throw Error('Offline smoke rejected update destination: '+u.hostname);
   const {{get}}=await import('node:http');
-  const response=await new Promise((ok,fail)=>get(origin+route,{{signal:options?.signal}},ok).on('error',fail));
+  const response=await new Promise((ok,fail)=>get(origin+route,{{signal:options?.signal,headers:{{'X-QA-Source-URL':url,'X-QA-Version':settings.version}}}},ok).on('error',fail));
   if(route.startsWith('/updates/')){{
     const chunks=[];for await(const chunk of response)chunks.push(chunk);
     return {{ok:response.statusCode===200,status:response.statusCode,json:()=>JSON.parse(Buffer.concat(chunks).toString('utf8'))}};
@@ -253,7 +297,7 @@ const offlineFetch=async(url,options)=>{{
 
 
 class Fixture:
-    def __init__(self, current, target, repo, full, full_hash, component):
+    def __init__(self, current, target, repo, full, full_hash, component, manifest_only):
         self.target = target
         self.available = False
         self.requests = []
@@ -271,8 +315,19 @@ class Fixture:
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
+            def unexpected(self):
+                fixture.requests.append({"method": self.command, "path": self.path,
+                                         "version": self.headers.get('X-QA-Version')})
+                self.answer(503, '{}', 'application/json')
+
+            do_PATCH = do_POST = do_PUT = do_DELETE = unexpected
+
             def do_GET(self):
-                fixture.requests.append(self.path)
+                if self.path.startswith('/unexpected/'):
+                    return self.unexpected()
+                fixture.requests.append({"method": self.command, "path": self.path,
+                                         "url": self.headers.get('X-QA-Source-URL'),
+                                         "version": self.headers.get('X-QA-Version')})
                 if self.path in ("/installer", "/component"):
                     file = full if self.path == "/installer" else component
                     if file and fixture.available:
@@ -286,6 +341,9 @@ class Fixture:
                             pass  # Cleanup may stop an in-flight download.
                         return
                 if self.path.startswith("/updates/"):
+                    if manifest_only and self.path != "/updates/manifest":
+                        self.answer(503, '{}', 'application/json')
+                        return
                     row = {**release, "tag_name": tag if fixture.available else "browser-v" + current["version"]}
                     if not fixture.available:
                         old_name = f"MDY-Plan-Browser-{current['version']}-win-x64.exe"
@@ -317,6 +375,10 @@ class Fixture:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
 
+    def unexpected(self, version=None):
+        return [req for req in self.requests if req["path"].startswith('/unexpected/') and
+                (version is None or req["version"] == version)]
+
     def __enter__(self):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return self
@@ -326,7 +388,7 @@ class Fixture:
         self.server.server_close()
 
 
-def isolated_environment(directory, home):
+def isolated_environment(directory, home, visible):
     profile = directory / "windows-user"
     desktop = profile / "Desktop"
     roaming = profile / "AppData/Roaming"
@@ -342,7 +404,9 @@ def isolated_environment(directory, home):
     env.update(USERPROFILE=str(profile), APPDATA=str(roaming), LOCALAPPDATA=str(local),
                HOME=str(profile), HOMEDRIVE=profile.drive, HOMEPATH=str(profile)[len(profile.drive):],
                TEMP=str(temp), TMP=str(temp), CODEX_HOME=str(codex), MDY_BROWSER_HOME=str(home),
-               MDY_QA_HIDDEN="1", PATH=str(SYSTEM))
+               PATH=str(SYSTEM))
+    if not visible:
+        env["MDY_QA_HIDDEN"] = "1"
     powershell = SYSTEM / "WindowsPowerShell/v1.0/powershell.exe"
     probe = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
              "if ([IntPtr]::Size -ne 8) { exit 9 };"
@@ -382,6 +446,26 @@ def seed_shortcuts(known, env, directory):
     paths = [x for k in ("DesktopDirectory", "Programs") for x in Path(known[k]).glob('*.lnk')]
     require(len(paths) == 2 and all(p.is_relative_to(directory) for p in paths), "Isolated shortcuts not created")
     return {str(p): digest(p) for p in paths}
+
+
+def observe_window(snapshot, expected_visible):
+    require(snapshot["visible"] == expected_visible, "Unexpected Electron window visibility")
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
+    hwnd, pid, rect = int(snapshot["hwnd"]), wintypes.DWORD(), wintypes.RECT()
+    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    require(pid.value == snapshot["pid"] and user.GetWindowRect(hwnd, ctypes.byref(rect)), "Missing native window")
+    actual = bool(user.IsWindowVisible(hwnd))
+    offscreen = not bool(user.MonitorFromWindow(hwnd, 0))
+    require(actual == expected_visible, "Unexpected Win32 window visibility")
+    if expected_visible:
+        require(offscreen and not snapshot["focused"], "Test surface must stay offscreen and unfocused")
+    return {"pid": pid.value, "visible": actual, "offscreen": offscreen,
+            "rect": [rect.left, rect.top, rect.right, rect.bottom]}
 
 
 def close_installer_dialog(exe):
@@ -444,12 +528,18 @@ def app_request(home, account, pid, op, *, wait=True, **params):
     return until(f"No renderer response ({op}, PID {pid})", response, 35)["result"]
 
 
+def mcp_preference(mcp, args=None):
+    result = mcp.call("tools/call", {"name": "mdy_preferences", "arguments": args or {"action": "read"}})
+    require(not result.get("isError"), f"MCP preferences failed: {result['content']}")
+    return json.loads(result["content"][0]["text"])
+
+
 def smoke(args, directory, report):
     home = directory / "mdy-browser-qa-restart"
     home.mkdir()
     receipt = directory / "receipt.json"
     report.update(directory=str(directory), home=str(home), mode=args.mode, failure=args.failure,
-                  status="running", stages=[], visibility="qa-hidden")
+                  status="running", stages=[], visibility="native-offscreen" if args.visible else "qa-hidden")
 
     def checkpoint(stage, **fields):
         report.update(fields)
@@ -494,7 +584,7 @@ def smoke(args, directory, report):
                             (digest(component) if component else None, args.expected_component_sha256)):
         require(not expected or value == expected.lower(), f"Installer SHA-256 mismatch (got {value})")
     require(old_hash != full_hash, "Select two distinct real installers")
-    env, known = isolated_environment(directory, home)
+    env, known = isolated_environment(directory, home, args.visible)
     checkpoint("Known Folder preflight passed", knownFolders=known,
                installerPaths={"old": str(old), "new": str(full), "component": str(component) if component else None},
                installerSHA256={"old": old_hash, "new": full_hash, "component": digest(component) if component else None})
@@ -518,7 +608,19 @@ def smoke(args, directory, report):
     shortcut_hashes = seed_shortcuts(known, env, directory)
     fixed_before = {name: digest(home / name) for name in ("MDYPlan.exe", "CodexBridge.exe")}
     pref_path = home / "personal-preferences.json"
-    write(pref_path, {"text": PREFERENCE, "share": False, "revision": 7, "repository": settings["repository"], "sync": "local"})
+    auth_file = home / "preferences" / settings["repository"] / "auth.json"
+    auth_before = None
+    preference_seed = {"text": PREFERENCE, "share": False, "revision": 7, "repository": settings["repository"], "sync": "仅本机"}
+    if args.local_preferences:
+        preference_seed.update(share=True, sync="等待同步", key=str(uuid.uuid4()), issue=731)
+        fake = base64.b64encode(b"OFFLINE-QA-NOT-A-GITHUB-CREDENTIAL").decode("ascii")
+        sealed = subprocess.run([old_dir / "MDYProtect.exe", "seal"], input=fake, env=env, cwd=directory,
+                                creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True,
+                                encoding="ascii", timeout=15, check=True).stdout
+        require(sealed, "Could not set up synthetic QA authorization")
+        write(auth_file, {"sealed": sealed})
+        auth_before = auth_file.read_bytes()
+    write(pref_path, preference_seed)
     pref_before = pref_path.read_bytes()
     write(home / "appearance.json", {"theme": "coral"})
     node, cli = old_dir / "runtime/node.exe", old_dir / "browser/cli.mjs"
@@ -542,18 +644,19 @@ def smoke(args, directory, report):
     old_processes = {}
     mcp = None
     release_shortcut = None
-    f = Fixture(settings, target, settings["repository"], full, full_hash, component)
+    f = Fixture(settings, target, settings["repository"], full, full_hash, component, args.manifest_only)
     try:
         with f:
-            report["instrumentedFiles"] = {baseline: instrument(old_dir, f.base)}
+            report["instrumentedFiles"] = {baseline: instrument(old_dir, f.base, visible=args.visible)}
             start(home / "MDYPlan.exe").wait(timeout=15)
             for a in accounts[1:]:
-                start(old_dir / "engine/MDYWorkspace.exe", a, "--smoke")
+                start(old_dir / "engine/MDYWorkspace.exe", a, *([] if args.visible else ["--smoke"]))
             for a in accounts:
                 old_processes[a] = until(f"Old browser did not launch for {a}", lambda a=a: expected_process(a, baseline))
             snapshot = lambda a, pid: app_request(home, a, pid, "snapshot")
             old_state = {}
             urls = {}
+            native_old = {}
             for i, a in enumerate(accounts):
                 pid = old_processes[a].pid
                 until(f"Old renderer has not loaded site for {a}",
@@ -569,13 +672,25 @@ def smoke(args, directory, report):
                                     data["site"].get("marker") == "offline:" + title) else None
                 old_state[a] = until(f"Old tab has not loaded for {a}", lambda: tab_ready(a, pid))
                 require(old_state[a]["ipc"]["id"] == a and old_state[a]["ipc"]["version"] == baseline and
-                        old_state[a]["qa"] and not old_state[a]["visible"] and not old_state[a]["hidden"],
+                        old_state[a]["qa"] != args.visible and not old_state[a]["hidden"],
                         "Old window/IPC identity or QA visibility mismatch")
+                native_old[a] = observe_window(old_state[a], args.visible)
                 require(relay(profiles[a])["serverInfo"]["name"] == "xutu-terminal", "Old renderer relay not ready")
             mcp = StdioMcp([mcp_command["command"], *mcp_command["args"]], env, directory)
             initial_mcp = mcp.call("initialize")["serverInfo"]
             require(initial_mcp == {"name": "mdy-workspace", "version": baseline}, "Old Codex MCP version mismatch")
-            checkpoint("Old renderer tabs, IPC, and MCP verified", oldWindows=old_state, oldMcp=initial_mcp)
+            checkpoint("Old renderer tabs, IPC, and MCP verified", oldWindows=old_state, oldMcp=initial_mcp,
+                       oldNativeWindows=native_old)
+            if args.local_preferences:
+                old_issues = until("Old queued Issue PATCH not observed (invalid positive control)", f.unexpected)
+                require(all(x == {"method": "PATCH", "path": '/unexpected/api.github.com/repos/' + settings['repository'] + '/issues/731',
+                                  "version": baseline}
+                            for x in old_issues), "Unexpected baseline outbound request")
+                queued = until("Old sync did not remain queued after synthetic service rejection",
+                               lambda: read(pref_path) if read(pref_path).get("sync") == "待重试" else None)
+                require(queued["text"] == PREFERENCE and queued["share"] is True and queued["revision"] == 7,
+                        "Baseline no longer has a pending shared preference")
+                checkpoint("Synthetic old Issue transport positive control passed", baselineIssueRequests=old_issues)
             f.available = True
             foreground = accounts[0]
             old_pid = old_processes[foreground].pid
@@ -598,13 +713,19 @@ def smoke(args, directory, report):
             new_dir = versions / target
             require((new_dir / "ready").read_text().strip() == target and pointer("current") == baseline,
                     "New version not staged, or already activated before the click")
-            report["instrumentedFiles"][target] = instrument(new_dir, f.base, args.failure == "target-boot")
+            report["instrumentedFiles"][target] = instrument(new_dir, f.base, args.failure == "target-boot",
+                                                               visible=args.visible)
             indexes = list((home / "downloads").glob("prepared-*.json"))
             require(len(indexes) == 1, "Update should have one verified installer")
             cached = Path(read(indexes[0])["file"])
             require(cached.parent == home / "downloads" and cached.suffix == ".exe", "Unexpected prepared installer path")
             selected_hash = digest(cached)
-            require(selected_hash in [full_hash, digest(component) if component else None], "Wrong EXE staged for update")
+            require(selected_hash == (digest(component) if component else full_hash), "Wrong EXE staged for update")
+            if component:
+                expected_url = (f"https://raw.githubusercontent.com/{settings['repository']}/browser-v{target}"
+                                "/browser/distribution/windows-update.exe")
+                require(any(r.get("url") == expected_url for r in f.requests), "No download from stable component URL")
+                require(not any(r["path"] == "/installer" for r in f.requests), "Full installer fallback is not permitted")
             checkpoint("Real panel shows actionable restart button", panel=button,
                        stagedInstaller={"path": str(cached), "sha256": selected_hash})
             if args.failure == "missing-download":
@@ -617,8 +738,8 @@ def smoke(args, directory, report):
             click_file = home / "qa-restart" / foreground / "click.json"
             click = until("Renderer did not invoke restart button", lambda: read(click_file), 12)
             require(click["text"] == CLICK_TEXT and click["href"].endswith("rail.html?panel=1") and
-                    click["qa"] and not click["nativeVisible"], "Incorrect triggering renderer")
-            checkpoint("Restart button clicked in real QA-hidden renderer", click=click)
+                    click["qa"] != args.visible and click["nativeVisible"] == args.visible, "Incorrect triggering renderer")
+            checkpoint("Restart button clicked in real sidebar renderer", click=click)
             if args.failure == "missing-download":
                 def shown_failure():
                     data = app_request(home, foreground, old_pid, "restartButton", label=CLICK_TEXT)
@@ -632,7 +753,9 @@ def smoke(args, directory, report):
                 return
             until("Old browser processes did not exit after restart click",
                   lambda: all(p.exited() for p in old_processes.values()), 35)
-            checkpoint("All old browser processes exited", exitedPids=[p.pid for p in old_processes.values()])
+            exit_codes = {p.pid: p.exit_code() for p in old_processes.values()}
+            require(not any(exit_codes.values()), "An old browser process failed during shutdown")
+            checkpoint("All old browser processes exited", exitedPids=list(exit_codes), oldExitCodes=exit_codes)
             if args.failure == "target-boot":
                 diagnostic = until("Native updater did not report the target browser failure",
                                    lambda: (home / "restart-error.txt").read_text(encoding="utf-8-sig"), 90)
@@ -675,6 +798,7 @@ def smoke(args, directory, report):
             checkpoint("Normal updater activated new version", shortcuts={"before": shortcut_hashes, "after": shortcuts,
                                                                            "unchanged": shortcut_hashes == shortcuts})
             new_state = {}
+            native_new = {}
             failures = []
             for a in accounts:
                 try:
@@ -683,7 +807,8 @@ def smoke(args, directory, report):
                     data = until(f"New tab did not restore for {a}", lambda: tab_ready(a, new.pid))
                     new_state[a] = data
                     require(data["ipc"]["id"] == a and data["ipc"]["version"] == target and data["ipc"]["theme"] == "coral"
-                            and data["qa"] and not data["visible"], "New renderer IPC/QA visibility mismatch")
+                            and data["qa"] != args.visible, "New renderer IPC/QA visibility mismatch")
+                    native_new[a] = observe_window(data, args.visible and not old_state[a]["hidden"])
                     require(data["dom"]["tabs"] == old_state[a]["dom"]["tabs"] and data["ipc"]["tabs"] == old_state[a]["ipc"]["tabs"],
                             "New renderer lost tab order or active tab")
                     require(relay(profiles[a])["serverInfo"]["name"] == "xutu-terminal", "New browser relay not ready")
@@ -691,10 +816,16 @@ def smoke(args, directory, report):
                         failures.append(f"Profile {a} changed logical foreground/background state")
                 except (TimeoutError, RuntimeError, OSError) as error:
                     failures.append(str(error))
+            require(not failures, "; ".join(failures))
+            if args.local_preferences:
+                migr = until("New browser did not disable old shared preference at startup",
+                             lambda: read(pref_path) if read(pref_path).get("share") is False else None)
+                require(all(migr[k] == preference_seed[k] for k in ("text", "revision", "key", "issue", "repository")) and
+                        migr["sync"] == "仅本机", "Queued legacy preference not disabled safely")
             new_mcp = mcp.call("initialize")["serverInfo"]
             require(new_mcp == {"name": "mdy-workspace", "version": target}, "Persistent Codex MCP did not move to new version")
-            mcp_prefs = mcp.call("tools/call", {"name": "mdy_preferences", "arguments": {"action": "read"}})
-            require(PREFERENCE in json.dumps(mcp_prefs), "Existing Codex MCP could not read the old personal preference")
+            mcp_prefs = mcp_preference(mcp)
+            require(mcp_prefs.get("text") == PREFERENCE, "Existing Codex MCP could not read the old personal preference")
             fresh_mcp = StdioMcp([mcp_command["command"], *mcp_command["args"]], env, directory)
             try:
                 require(fresh_mcp.call("initialize")["serverInfo"] == new_mcp, "New Codex MCP connection failed")
@@ -702,13 +833,62 @@ def smoke(args, directory, report):
                 fresh_mcp.close()
             require(read(home / "mcp-config.json") == mcp_config and codex_file.read_bytes() == codex_before,
                     "Installed MCP registration changed")
-            require(pref_path.read_bytes() == pref_before and read(home / "workspace-access.json") == {"ids": accounts} and
+            require(read(home / "workspace-access.json") == {"ids": accounts} and
                     {a: read(p / "profile.json") for a, p in profiles.items()} == saved_profiles,
-                    "Preference, workspace grants, or profile identity changed")
+                    "Workspace grants or profile identity changed")
+            if not args.local_preferences:
+                require(pref_path.read_bytes() == pref_before, "Preference changed")
             require({name: digest(home / name) for name in fixed_before} == fixed_before, "Fixed launcher or MCP shim overwritten")
-            checkpoint("Post-update verification finished", newWindows=new_state, newMcp=new_mcp,
+            checkpoint("Post-update verification finished", newWindows=new_state, newNativeWindows=native_new, newMcp=new_mcp,
                        mcpNotifications=mcp.notifications, restartFailures=failures)
-            require(not failures, "; ".join(failures))
+            if args.local_preferences:
+                pid = new_state[foreground]["pid"]
+                card = app_request(home, foreground, pid, "preferences", text=EDITED_PREFERENCE)
+                require(card.get("text") == PREFERENCE and card["checks"] == 0 and not card["links"] and
+                        card["buttons"] == ["保存个人偏好"] and "个人偏好仅保存在本机，不会上传。" in card["body"],
+                        "New Preferences card is not local-only or lost the original text")
+                until("New Preferences card did not persist its edit",
+                      lambda: read(pref_path)["text"] == EDITED_PREFERENCE and read(pref_path)["revision"] == 8)
+                prefs_after_save = read(pref_path)
+                require(prefs_after_save["share"] is False and prefs_after_save["sync"] == "仅本机" and
+                        auth_file.read_bytes() == auth_before, "Saving locally changed legacy authorization")
+                prefs_read = mcp_preference(mcp)
+                require(prefs_read == {"text": EDITED_PREFERENCE, "revision": 8, "destination": "仅本机"},
+                        "Persistent MCP did not read the newly saved local preference")
+                if args.observe_sync_seconds:
+                    time.sleep(args.observe_sync_seconds)
+                require(not f.unexpected(target), "New app attempted an unexpected outbound request")
+                require(any(r["path"] == "/updates/manifest" and r.get("version") == target for r in f.requests),
+                        "Updated app no longer checks the stable alternate manifest")
+                checkpoint("New renderer saved locally; no Issue requests after upgrade", preferencesCard=card,
+                           migratedPreference=migr, afterLocalSave=prefs_after_save, targetIssueRequests=[])
+                if args.rollback:
+                    old_issues = f.unexpected(baseline)
+                    for a, p in profiles.items():
+                        (p / "qa-close").touch()
+                    until("New account did not close cleanly for rollback",
+                          lambda: all(not (p / "window.json").exists() for p in profiles.values()), 25)
+                    for a, p in profiles.items():
+                        (p / "qa-close").unlink()
+                    f.available = False  # Do not prepare the update anew during the rollback verification.
+                    run(home / "MDYPlan.exe", "--rollback")
+                    require(pointer("current") == baseline and pointer("previous") == target,
+                            "Isolated rollback did not select released baseline")
+                    rolled = until("Original browser did not reopen on rollback", lambda: expected_process(foreground, baseline))
+                    rollback_window = observe_window(snapshot(foreground, rolled.pid), args.visible)
+                    require(read(pref_path) == prefs_after_save and f.unexpected(baseline) == old_issues,
+                            "Rollback restored old sharing permission or modified preferences")
+                    rolled_mcp = StdioMcp([mcp_command["command"], *mcp_command["args"]], env, directory)
+                    try:
+                        require(rolled_mcp.call("initialize")["serverInfo"]["version"] == baseline,
+                                "Rollback MCP did not start the original version")
+                        rolled_pref = mcp_preference(rolled_mcp)
+                        require(rolled_pref.get("text") == EDITED_PREFERENCE and rolled_pref.get("share") is False,
+                                "Old MCP did not read sharing-disabled preference")
+                    finally:
+                        rolled_mcp.close()
+                    checkpoint("Isolated rollback retained local text and disabled sharing", rollbackMcp=rolled_pref,
+                               rollbackWindow=rollback_window)
             checkpoint("Restart smoke passed", status="passed")
     finally:
         if release_shortcut:
@@ -739,6 +919,11 @@ def main():
     parser.add_argument("--expected-sha256")
     parser.add_argument("--expected-component-sha256")
     parser.add_argument("--mode", choices=("single", "multi"), default="single")
+    parser.add_argument("--visible", action="store_true", help="Assert real HWND visibility without placing test windows on a display")
+    parser.add_argument("--manifest-only", action="store_true", help="Require automatic update when both GitHub release API paths fail")
+    parser.add_argument("--local-preferences", action="store_true", help="Require upgrade from an old queued Issue to local-only preferences")
+    parser.add_argument("--observe-sync-seconds", type=float, default=0, help="Observe a post-upgrade sync timer interval")
+    parser.add_argument("--rollback", action="store_true", help="After local-preference smoke, test the isolated fixed-launcher rollback")
     parser.add_argument("--failure", choices=("none", "missing-download", "target-boot", "locked-shortcut"), default="none",
                         help="Inject one fault only inside the disposable installation")
     parser.add_argument("--expect-shortcut-block", action="store_true",
@@ -747,6 +932,8 @@ def main():
     args = parser.parse_args()
     if args.expect_shortcut_block and args.failure != "locked-shortcut":
         parser.error("--expect-shortcut-block requires --failure locked-shortcut")
+    if args.rollback and not args.local_preferences:
+        parser.error("--rollback requires --local-preferences")
     require(os.name == "nt" and ctypes.sizeof(ctypes.c_void_p) == 8, "Use 64-bit Windows Python")
     directory = args.evidence.resolve()
     directory.mkdir(parents=True)
