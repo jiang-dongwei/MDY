@@ -44,17 +44,23 @@ internal static class Paths {
         try { using(var parent=Process.GetProcessById(pid)){if(!parent.WaitForExit(20000))throw new IOException("请关闭正在使用的计划站窗口后重试");} }
         catch(ArgumentException){}
     }
-    internal static Mutex InstallerLock() {
-        var m=new Mutex(false,@"Local\MDYPlanBrowserInstaller");
-        try { if(!m.WaitOne(TimeSpan.FromMinutes(3)))throw new IOException("另一个安装正在进行"); }
-        catch(AbandonedMutexException){}
-        return m;
+    private sealed class InstallerMutex : IDisposable {
+        readonly Mutex mutex=new Mutex(false,@"Local\MDYPlanBrowserInstaller");
+        internal InstallerMutex(){
+            try { if(!mutex.WaitOne(TimeSpan.FromMinutes(3)))throw new IOException("另一个安装正在进行"); }
+            catch(AbandonedMutexException){}
+            catch{mutex.Dispose();throw;}
+        }
+        public void Dispose(){mutex.ReleaseMutex();mutex.Dispose();}
     }
+    internal static IDisposable InstallerLock() { return new InstallerMutex(); }
     internal static string Arg(string value) {
         // Windows argv quoting retains backslashes preceding the terminating quote.
         return "\"" + Regex.Replace(value, "(\\\\*)(\"|$)", m => new String('\\',m.Groups[1].Length*2)+(m.Groups[2].Value=="\""?"\\\"":"")) + "\"";
     }
     internal static ProcessStartInfo Command(string file, params string[] args) {
-        return new ProcessStartInfo(file,String.Join(" ",args.Select(Arg))) {UseShellExecute=false,CreateNoWindow=true};
+        return new ProcessStartInfo(file,String.Join(" ",args.Select(Arg))) {
+            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(file)
+        };
     }
 }

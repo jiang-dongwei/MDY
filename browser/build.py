@@ -32,7 +32,7 @@ def compile_program(name, sources, dest, assembly, resource=None, console=False)
 
 def build(args):
     OUT.mkdir(parents=True, exist_ok=True)
-    version = CONFIG['version']
+    version = args.version_override or CONFIG['version']
     rev = CONFIG['electronVersion']
     chrome = args.engine or Path(tempfile.gettempdir()) / ('mdy-electron-v' + rev + '-win32-x64.zip')
     if not chrome.is_file():
@@ -65,7 +65,8 @@ def build(args):
                 for f in sorted((ROOT/folder).iterdir()):
                     if folder=='extension' and (f.name in {'manifest.json','local-task-recovery.js','START-HERE.txt','sidebar-loader.js','sidebar-ui.js'} or f.name.startswith('ui')): continue
                     if f.is_file() and f.suffix in ['.mjs','.js','.json','.html','.css','.md','.txt']: z.write(f,folder+'/'+f.name)
-            for name in ['settings.json','cli.mjs','client-setup.mjs','common.mjs','bridge.mjs','gateway.mjs','updates.mjs','README.md','Chromium-LICENSE']:
+            z.writestr('browser/settings.json',json.dumps({**CONFIG,'version':version},indent=2)+'\n')
+            for name in ['cli.mjs','client-setup.mjs','common.mjs','bridge.mjs','gateway.mjs','updates.mjs','README.md','Chromium-LICENSE']:
                 z.write(HERE/name,'browser/'+name)
             for f in sorted((HERE/'modules').glob('*.mjs')): z.write(f,'browser/modules/'+f.name)
             for f in (HERE/'desktop').iterdir():
@@ -98,4 +99,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--terminal',type=Path,default=Path('C:/MDY-Terminal/5.4.0/mdy-terminal-v5.4.0-win-x64'))
     parser.add_argument('--engine',type=Path)
-    build(parser.parse_args())
+    parser.add_argument('--version-override',help='Build an unreleased version for local upgrade tests')
+    args=parser.parse_args()
+    if args.version_override:
+        import re
+        if not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}',args.version_override):parser.error('invalid version override')
+    build(args)

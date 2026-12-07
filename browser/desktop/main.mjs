@@ -31,7 +31,7 @@ const qa=process.argv.includes('--smoke') && path.basename(home).startsWith('mdy
 const p=profile(id);
 let hidden=process.argv.includes('--background');
 let owner=Number(process.argv.find(a=>a.startsWith('--owner='))?.slice(8));
-let staged=null,prompting=false,panel=null,panelKey='',panelHeight=178;
+let staged=null,prompting=false,panel=null,panelKey='',panelHeight=178,restarting=false;
 const themePath=path.join(home,'appearance.json');
 function selectedTheme(){try{return themes.find(t=>t.id===read(themePath).theme)||themes[0];}catch{return themes[0];}}
 const logs=path.join(p.dir,'activity.json');
@@ -39,9 +39,9 @@ function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...ro
 function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
 function life(a){try{const d=read(path.join(a.dir,'window.json'));return alive(d.pid)?d:null;}catch{return null;}}
 function writeLife(){save(path.join(p.dir,'window.json'),{pid:process.pid,hidden});}
-function saveTabs(){const urls=[...views.values()].map(v=>v.webContents.getURL()).filter(u=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls,index:[...views.keys()].indexOf(active)});}
+function saveTabs(){const tabs=[...views].map(([key,v])=>[key,v.webContents.getURL()]).filter(([,u])=>u==='about:blank'||/^https?:\/\//i.test(u));save(path.join(p.dir,'restart-tabs.json'),{urls:tabs.map(([,u])=>u),index:tabs.findIndex(([key])=>key===active)});}
 function retired(){return path.join(p.dir,'exit-background.json');}
-function launchEnabled(){for(const a of profiles())if(a.id!==id&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
+function launchEnabled(skip=[]){for(const a of profiles())if(a.id!==id&&!skip.includes(a.id)&&loginInfo(a).enabled&&!life(a))spawnAccount(a.id,true);}
 function maybeNotify(foreground=(win?.isFocused()||win?.webContents.isFocused()||views.get(active)?.webContents.isFocused())&&win?.isVisible()&&!win?.isMinimized()){
   if(!staged||prompting||!foreground)return;
   const file=path.join(home,'last-update-notice.json');
@@ -157,7 +157,9 @@ async function updates(){if(checking)return checking;checking=(async()=>{
 })().finally(()=>{checking=null;broadcast();maybeNotify();});broadcast();return checking;}
 function spawnAccount(pid,background=false){
   const args=[pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
-  spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true}).unref();
+  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
+  const child=spawn(process.execPath,args,{cwd:home,env,detached:true,stdio:'ignore',windowsHide:true});
+  child.once('error',e=>log('账号窗口未能打开：'+e.message));child.unref();
 }
 async function windowIdentity(a,login=false){
   if(a.id===id)return login?identity.connect(true):identity.inspect();
@@ -180,12 +182,35 @@ async function windowIdentity(a,login=false){
   throw Error(last?.message||'账号窗口未就绪');
 }
 const connectionIds=()=>{const file=path.join(home,'workspace-access.json');return fs.existsSync(file)?read(file).ids:[];};
-async function prepareRestart(){
-  const others=profiles().filter(a=>a.id!==id&&life(a));
-  saveTabs();save(path.join(home,'restart-accounts.json'),{active:id,others:others.filter(a=>!life(a)?.hidden).map(a=>a.id)});
-  for(const a of others)save(path.join(a.dir,'exit-background.json'),{pid:life(a)?.pid,restart:true});
-  for(let i=0;i<100&&others.some(a=>life(a));i++)await new Promise(ok=>setTimeout(ok,100));
-  if(others.some(a=>life(a)))throw Error('后台账号正在退出，请稍后重试');
+function snapshotRestart(){
+  const others=profiles().filter(a=>a.id!==id).map(a=>({a,window:life(a)})).filter(a=>a.window);
+  saveTabs();save(path.join(home,'restart-accounts.json'),{active:id,others:others.filter(a=>!a.window.hidden).map(({a})=>a.id),hidden:others.filter(a=>a.window.hidden).map(({a})=>a.id)});
+  return others;
+}
+async function closeOtherAccounts(others){
+  for(const {a,window} of others)save(path.join(a.dir,'exit-background.json'),{pid:window.pid,restart:true});
+  for(let i=0;i<100&&others.some(({window})=>alive(window.pid));i++)await new Promise(ok=>setTimeout(ok,100));
+  if(others.some(({window})=>alive(window.pid)))throw Error('其他账号正在退出，请稍后重试');
+}
+async function handoffRestart(file,others){
+  const token=randomUUID(),dir=path.join(home,'restart-ready'),accepted=path.join(dir,token+'.accepted');
+  fs.mkdirSync(dir,{recursive:true});
+  const env={...process.env,MDY_BROWSER_HOME:home};delete env.ELECTRON_RUN_AS_NODE;
+  const child=spawn(file,['--update','--wait-pid',String(process.pid),'--restart','--handoff',token],{cwd:home,detached:true,stdio:'ignore',windowsHide:false,env});
+  try{
+    await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+    for(let i=0;i<100;i++){
+      if(fs.existsSync(accepted)){
+        await closeOtherAccounts(others);
+        if(child.exitCode!==null||child.signalCode)break;
+        saveTabs();child.unref();setImmediate(()=>app.quit());return;
+      }
+      if(child.exitCode!==null||child.signalCode)break;
+      await new Promise(ok=>setTimeout(ok,100));
+    }
+    throw Error('安装程序未确认接管，当前窗口仍可使用。请重新检查更新或运行完整安装包。');
+  }catch(e){if(child.pid&&child.exitCode===null)child.kill();throw e;}
+  finally{fs.rmSync(accepted,{force:true});}
 }
 async function actions(op,value){
   switch(op){
@@ -310,23 +335,48 @@ async function actions(op,value){
     case 'theme':if(!themes.some(t=>t.id===value))throw Error('配色无效');save(themePath,{theme:value});broadcast();return;
     case 'preferences': return {themes,theme:selectedTheme().id,hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
     case 'hideSidebar': await terminal.local.set({hideSidebar:value===true});await Promise.all([...views.keys()].map(id=>syncSidebar(id).catch(()=>{})));return;
-    case 'upgrade': {if(!staged||staged.version!==value)throw Error('更新尚未准备好');
-      const file=await preparedFile(staged,path.join(home,'downloads'));if(!file){staged=null;throw Error('安装包已改变，请重新检查更新');}
-      await prepareRestart();
-      const child=spawn(file,['--update','--wait-pid',String(process.pid),'--restart'],{detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,MDY_BROWSER_HOME:home}});
-      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
-      child.unref();setImmediate(()=>app.quit());return;}
+    case 'upgrade': {
+      if(restarting)throw Error('正在准备重启，请稍候');
+      if(!staged||staged.version!==value)throw Error('更新尚未准备好');
+      restarting=true;
+      try{
+        const file=await preparedFile(staged,path.join(home,'downloads'));if(!file){staged=null;throw Error('安装包已改变，请重新检查更新');}
+        await handoffRestart(file,snapshotRestart());
+      }catch(e){restarting=false;throw e;}
+      return;}
     case 'rollback': {if(!fs.existsSync(path.join(home,'previous')))throw Error('没有可用的上一版本');
       const {response}=await (await import('electron')).dialog.showMessageBox(win,{type:'question',buttons:['取消','切回上一版'],defaultId:0,cancelId:0,message:'请先保存当前页面。关闭本窗口并切回上一个版本？'});
-      if(response===1){await prepareRestart();spawn(path.join(home,'MDYPlan.exe'),['--rollback','--wait-pid',String(process.pid)],{detached:true,stdio:'ignore',windowsHide:true}).unref();setImmediate(()=>app.quit());}return;}
+      if(response===1){await closeOtherAccounts(snapshotRestart());spawn(path.join(home,'MDYPlan.exe'),['--rollback','--wait-pid',String(process.pid)],{detached:true,stdio:'ignore',windowsHide:true}).unref();setImmediate(()=>app.quit());}return;}
     default: throw Error('未知控件');
   }
 }
 async function boot(){
   const lock=path.join(p.dir,'session.lock');fs.mkdirSync(path.dirname(app.getPath('userData')),{recursive:true});
+  function ready(args){
+    const token=args.find(a=>a.startsWith('--restart-token='))?.slice(16);
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(token||''))return;
+    save(path.join(home,'restart-ready',token+'.json'),{id,pid:process.pid,version:settings.version,visible:win.isVisible()});
+  }
+  function restoreAccounts(args){
+    const restore=(prefix,background)=>{
+      const ids=args.find(a=>a.startsWith(prefix))?.slice(prefix.length).split(',')||[];
+      for(const a of profiles())if(a.id!==id&&ids.includes(a.id)&&(!background||!life(a)))spawnAccount(a.id,background);
+      return ids;
+    };
+    const visible=restore('--restore=',false),background=restore('--restore-hidden=',true);
+    launchEnabled([...visible,...background]);
+  }
   if(!app.requestSingleInstanceLock()){app.quit();return;}
+  let booted=false;const pendingLaunches=[];
+  function reopen(args){
+    const wasHidden=hidden;hidden=false;owner=0;writeLife();if(wasHidden)updates();
+    if(!qa){if(win.isMinimized())win.restore();win.show();win.focus();}
+    if(args.includes('--launch-group'))restoreAccounts(args);
+    ready(args);
+  }
   app.on('second-instance',(_e,args)=>{if(args.includes('--background')){if(terminal)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);return;}
-    if(win&&!qa){const wasHidden=hidden;hidden=false;owner=0;writeLife();if(wasHidden)updates();win.show();win.restore();win.focus();if(args.includes('--launch-group'))launchEnabled();}});
+    if(booted)reopen(args);else pendingLaunches.push(args);
+  });
   if(qa)app.commandLine.appendSwitch('disable-gpu');
   await app.whenReady();
   fs.writeFileSync(lock,String(process.pid));
@@ -378,8 +428,9 @@ async function boot(){
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
   const tabsFile=path.join(p.dir,'restart-tabs.json');
   let restoreGuide=false;
-  if(fs.existsSync(tabsFile)){
-    const restored=read(tabsFile);fs.rmSync(tabsFile);
+  const hadTabs=fs.existsSync(tabsFile);
+  if(hadTabs){
+    const restored=read(tabsFile);
     const ids=restored.urls.map(url=>url===guideAddress?null:create(url));
     restoreGuide=restored.urls[restored.index]===guideAddress;
     select(ids[restored.index]||ids.find(Boolean)||create(start));
@@ -390,9 +441,12 @@ async function boot(){
     catch(error){failedSwitch=error.message;}
     if(failedSwitch)log('未切换成功：'+failedSwitch);
   }
-  writeLife();log(hidden?'后台账号已启动':'浏览器已启动');
+  writeLife();log(hidden?'后台账号已启动':'浏览器已启动');booted=true;
   if(!qa&&!hidden){win.show();if(failedSwitch)openPanel('accounts');else if(restoreGuide)openPanel('guide');}
-  if(process.argv.includes('--launch-group')){launchEnabled();const re=process.argv.find(a=>a.startsWith('--restore='));if(re)for(const rid of re.slice(10).split(',').filter(Boolean))if(rid!==id&&!life(profile(rid)))spawnAccount(rid,true);}
+  if(process.argv.includes('--launch-group'))restoreAccounts(process.argv);
+  if(hadTabs)fs.rmSync(tabsFile,{force:true});
+  ready(process.argv);
+  for(const args of pendingLaunches)reopen(args);
   timers.push(setInterval(()=>{const stop=fs.existsSync(retired())?read(retired()):null;if(stop?.pid===process.pid){if(stop.restart)saveTabs();app.quit();}else if(hidden&&owner&&!alive(owner))app.quit();},500));
   if(!hidden){updates();syncPreferences(github).catch(()=>{});}
   timers.push(setInterval(()=>{if(!hidden)syncPreferences(github).catch(()=>{});},30000));timers.push(setInterval(()=>{if(!hidden)updates();},5*60*1000));
