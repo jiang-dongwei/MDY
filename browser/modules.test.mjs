@@ -63,6 +63,35 @@ test('multi-account resolves scope before writing, overlaps independent accounts
  assert.equal(Object.hasOwn(result,'followup'),false);
  assert.deepEqual(result.unprocessed,[]);
 });
+test('different plan IDs and explicit versions do not bypass the same-account queue', {timeout:4000}, async()=>{
+ const items=[item('a','first'),item('a','next'),item('b','other')];
+ const first=deferred(),otherFinished=deferred(),started=[],finished=[];
+ const work=multi({items,approval:'本次确认'},id=>id,{
+  load:async(_cfg,id)=>({previewJobId:id,command:{requestId:'req-'+id,
+   steps:[{op:'plan.update',target:{id:'plan-'+id,version:1}}]}}),
+  execute:async(accountId,p,{executionId})=>{
+   started.push([accountId,p.previewJobId]);
+   if(p.previewJobId==='first')await first.promise;
+   finished.push(p.previewJobId);
+   if(p.previewJobId==='other')otherFinished.resolve();
+   return {status:'success',jobId:executionId,requestId:p.command.requestId,
+    result:{steps:[{targetId:p.command.steps[0].target.id,serverVerified:true}]}};
+  }
+ });
+ try{
+  await otherFinished.promise;
+  assert.deepEqual(started,[['a','first'],['b','other']]);
+  assert.deepEqual(finished,['other']);
+ }finally{first.resolve();}
+ const report=await work;
+ assert.deepEqual(started,[['a','first'],['b','other'],['a','next']]);
+ assert.deepEqual(finished,['other','first','next']);
+ assert.deepEqual(report.groups.saved.map(({accountId,previewJobId,requestId,targetId})=>[accountId,previewJobId,requestId,targetId]),
+  items.map(({accountId,previewJobId:id})=>[accountId,id,'req-'+id,'plan-'+id]));
+ const jobIds=report.results.map(r=>r.jobId);
+ assert.equal(new Set(jobIds).size,items.length);assert.ok(jobIds.every(Boolean));
+ assert.deepEqual(report.groups.saved.map(r=>r.jobId),jobIds);
+});
 test('pending/unknown block only dependency or account uncertainty; deterministic failure and disconnected sibling do not stop work',async()=>{
  const items=[item('a','one'),item('b','same'),item('a','independent'),item('a','slow'),item('a','locked'),item('c','success'),item('x','offline')];
  const result=await multi({items,approval:'本次确认'},id=>{if(id==='x')throw Object.assign(Error('offline'),{code:'ENOENT'});return id;},{
@@ -116,12 +145,12 @@ test('explicit cross-object dependencies wait for original results and never tre
    assert.deepEqual(confirmed,['a','b']);assert.deepEqual(out.results.map(row=>row.status),[status,status]);
  }
 });
-test('later batch in another process keeps the same task reserved until its owner gets a final receipt',async()=>{
+test('a later batch still reserves the same task and account until the original job has a final receipt',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'mdy-write-ledger-test-'));
  try{
   const first=reservations(dir),writes=[];
-  const a=item('a','first'),b=item('b','second'),c=item('b','third'),same='opaque-task';
-  const load=async(_cfg,id)=>preview(id,id==='third'?'independent':same);
+  const a=item('a','first'),b=item('b','second'),c=item('b','third'),d=item('a','fourth'),same='opaque-task';
+  const load=async(_cfg,id)=>preview(id,['first','second'].includes(id)?same:id);
   const execute=async(_cfg,p,options)=>{writes.push(p.previewJobId);return {status:p.previewJobId==='first'?'dispatched':'success',jobId:options.executionId};};
   const run=(items,ledger)=>multi({items,approval:'1'},id=>id,{load,execute,ledger});
   const job=(await run([a],first)).results[0];assert.equal(job.status,'dispatched');
@@ -129,14 +158,16 @@ test('later batch in another process keeps the same task reserved until its owne
   const next=reservations(dir);
   const final={id:job.jobId,kind:'execute',status:'completed',result:{status:'success',steps:[{status:'success',serverVerified:true}]}};
   next.settle('b',final); // A different account never removes the row.
+  next.settle('a',{...final,id:'different-job'});
   next.settle('a',{...final,result:{status:'failed',outcome:'unconfirmed'}});
-  const follow=await run([b,c],next);
-  assert.deepEqual(follow.results.map(r=>r.status),['blocked','success']);
+  const follow=await run([b,c,d],next);
+  assert.deepEqual(follow.results.map(r=>r.status),['blocked','success','blocked']);
+  assert.deepEqual(follow.results[2].blockedBy,{jobId:job.jobId,requestId:'req-first'});
   assert.deepEqual(writes,['first','third']);
   assert.ok(next.find('a',job.jobId));
   next.settle('a',final);next.settle('a',final);
-  assert.equal((await run([b],next)).results[0].status,'success');
-  assert.deepEqual(writes,['first','third','second']);
+  assert.deepEqual((await run([b,d],next)).results.map(r=>r.status),['success','success']);
+  assert.deepEqual(writes,['first','third','second','fourth']);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 

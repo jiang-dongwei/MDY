@@ -4,7 +4,7 @@ import {ApiAdapter} from '../extension/api.js';
 import {Executor,fail} from '../extension/core.js';
 import {HistoryManager,isBusinessWrite} from '../extension/history.js';
 import {McpGate} from '../extension/mcp-policy.js';
-import {envelope,memory} from './v25-helpers.js';
+import {envelope,memory,rename,site} from './v25-helpers.js';
 
 function fixture(){
  let now=0,posts=0,expire=false;
@@ -60,6 +60,21 @@ test('legacy expiry reconciliation requires the exact local receipt and preserve
  await f.history.resolvePending('owner',{reviewToken:report.reviewToken});
  assert.equal((await f.history.state('owner')).pending,null);assert.deepEqual((await f.jobs.get(key)).result,base);
  assert.equal(f.posts(),0);
+});
+
+test('an unresolved history entry for one plan blocks another plan of the same account',async()=>{
+ const f=site(),history=new HistoryManager(memory(),f.request),actor=f.actor;
+ f.add('first');f.add('other');
+ const first=envelope([rename('first','First edit',1)],{mode:'execute'});
+ const other=envelope([rename('other','Other edit',1)],{mode:'execute'});
+ const prepared=await history.prepare(actor,first);
+ await history.finish(actor,prepared,first,{steps:[{id:'editfirst',status:'failed',outcome:'unconfirmed'}]});
+ const pending=(await history.list(actor)).pending;
+ assert.equal(pending.requestId,first.requestId);
+ f.calls.length=0;
+ await assert.rejects(history.prepare(actor,other),{code:'HISTORY_SNAPSHOT_INCOMPLETE'});
+ assert.deepEqual(f.calls,[]);
+ assert.deepEqual((await history.list(actor)).pending,pending);
 });
 
 test('website permissions are scoped to the exact action and site flags; no role inference or writes',async()=>{
