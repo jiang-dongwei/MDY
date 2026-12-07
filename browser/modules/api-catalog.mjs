@@ -116,7 +116,7 @@ export function createCatalog({request=globalThis.fetch,now=Date.now,file}={}){
     return {source:catalogURL,status:snapshot?(attemptStatus?'stale':'current'):'unavailable',refreshError:attemptStatus,
       documentVersion:snapshot?.apiVersion??null,openapi:snapshot?.openapi??null,lastAttemptAt:timestamp(lastAttempt),
       lastCheckedAt:timestamp(snapshot?.checked),documentFetchedAt:timestamp(snapshot?.fetched),
-      authenticatedReads:'disabled_no_token_identity',total:rows.length,nextOffset:offset+limit<rows.length?offset+limit:null,
+      authenticatedReads:'separate_user_assignment_required',total:rows.length,nextOffset:offset+limit<rows.length?offset+limit:null,
       operations:rows.slice(offset,offset+limit).map(e=>({...e,availability:'discovered_only'}))};
   }
   return {refresh,lookup};

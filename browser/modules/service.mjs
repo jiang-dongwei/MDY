@@ -12,6 +12,9 @@ import {apiCatalog,apiCatalogTool,catalogPeriod} from './api-catalog.mjs';
 const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
+  {name:'mdy_api_business',description:'使用此账号在浏览器中启用的官方 API：read 查询，preview 预览任务状态或计划日期，execute 用 previewId 和 approval=1 请求桌面本人确认。',inputSchema:object({...scoped,
+    action:{enum:['read','preview','execute']},resource:{enum:['projects','tasks','project-todos','work-tasks','plans']},page:{type:'integer'},size:{type:'integer'},id:text,
+    items:{type:'array',maxItems:5,items:object({id:text,changes:object({status:text,targetDate:{type:'string'}})},['id','changes'])},previewId:text,approval:{enum:['1']}},['accountId','action'])},
   {name:'mdy_api_tokens',description:'按已授权并登录核验的账号查看本机令牌状态、官网到期列表或准备生成。prepare 需要 purpose，必须在对应账号窗口本机确认；不会返回令牌。',
     inputSchema:object({...scoped,action:{enum:['status','list','prepare']},purpose:{type:'string',minLength:1,maxLength:40}},['accountId','action'])},
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
@@ -34,6 +37,10 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
   if(name==='mdy_preferences')return preferences(args);
   if(name==='mdy_workflow')return workflow(args.topic);
   if(name==='mdy_api_catalog')return catalog.lookup(args);
+  if(name==='mdy_api_business'){
+    if(typeof args.accountId!=='string')throw Error('请指定已授权的账号');
+    return call(resolve(args.accountId),'xutu_official_business',args,115000);
+  }
   if(name==='mdy_api_tokens'){
     const {accountId,action,purpose,...extra}=args;
     if(typeof accountId!=='string'||Object.keys(extra).length||!['status','list','prepare'].includes(action))throw Error('请选择明确的账号及令牌操作');

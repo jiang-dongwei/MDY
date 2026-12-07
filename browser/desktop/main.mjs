@@ -17,6 +17,7 @@ import {storedLogin,loginInfo,saveLogin,forgetLogin} from './accounts.mjs';
 import {verifiedProfiles,loginUsername} from './verified-profiles.mjs';
 import {apiAccessPage,officialAPI} from './official-api.mjs';
 import {officialIssuance} from './official-issuance.mjs';
+import {documentedBusiness} from './business-transport.mjs';
 import {attachTerminal} from './host.mjs';
 import {attachDownloads} from './downloads.mjs';
 import {shellStatePublisher} from './shell-state.mjs';
@@ -78,6 +79,7 @@ function inspectSession(){
   return sessionCheck;
 }
 let issuance;
+let business;
 let webDownloads;
 const shellState=shellStatePublisher();
 const captionHeight=30;
@@ -352,7 +354,17 @@ async function actions(op,value){
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':return connectionIds();
-    case 'officialApiInfo':return {...official.info(profile(value)),...(value===p.id?{generation:issuance.status()}:{})};
+    case 'officialApiInfo':return {...official.info(profile(value)),...(value===p.id?{generation:issuance.status(),businessEnabled:!!official.businessIdentity(p)}:{})};
+    case 'officialApiBusiness':{
+      if(!foreground()||!connectionIds().includes(p.id))throw Error('请先核验并连接此账号');
+      if(value!==true){official.disableBusiness(p);return;}
+      const info=await identity.requireVerified(),entry=official.assignment(p);
+      if(!entry||entry.username!==info.username||entry.record.check!=='available')throw Error('请先验证此窗口保存的令牌');
+      const {response}=await dialog.showMessageBox(win,{type:'warning',buttons:['取消','启用'],defaultId:0,cancelId:0,
+        message:'将本机令牌用于 '+info.username+' 的官方 API？',detail:'请确认令牌是你为此账号选择的。官网 API 不独立返回令牌归属；任务更新每批仍由你确认。'});
+      if(response===1&&(await identity.requireVerified()).username===entry.username&&connectionIds().includes(p.id)&&!official.enableBusiness(p,entry.id))throw Error('令牌已变化，请重新核对');
+      return;
+    }
     case 'officialApiSave':if(value?.id===p.id)return official.save(p,value.token);throw Error('请在对应账号窗口操作');
     case 'officialApiTest':if(value===p.id)return official.test(p);throw Error('请在对应账号窗口操作');
     case 'officialApiRemove':if(value===p.id)return official.remove(p);throw Error('请在对应账号窗口操作');
@@ -447,7 +459,7 @@ async function boot(){
   fs.writeFileSync(lock,String(process.pid));
   const file=path.join(p.dir,'connection.json');
   const cfg=fs.existsSync(file)?read(file):{clientToken:randomBytes(32).toString('hex'),bridgeToken:randomBytes(32).toString('hex'),bridgeId:randomUUID()};
-  relay=createRelay({...cfg,desktop:true,officialTokens:(args,signal)=>{
+  relay=createRelay({...cfg,desktop:true,officialBusiness:(args,signal)=>business?.run(args,signal)??{outcome:'window_not_ready'},officialTokens:(args,signal)=>{
     if(args?.accountId!==p.id)return {outcome:'account_mismatch'};
     const {accountId,...operation}=args;
     return issuance?.mcp(operation,signal)??{outcome:'window_not_ready'};
@@ -495,6 +507,15 @@ async function boot(){
     for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
   },{observe:site=>identities.observe(p,site,{foreground:foreground()})});
   const closing=new AbortController();win.once('closed',()=>closing.abort());
+  business=documentedBusiness({account:p,credential:official,root:home,requireVerified:()=>identity.requireVerified(),
+    allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),async confirm(items){
+      if(!foreground())return false;
+      const {response}=await dialog.showMessageBox(win,{type:'warning',buttons:['取消','提交修改'],defaultId:0,cancelId:0,
+        message:'为 '+identities.describe(p).name+' 提交官方 API 任务修改？',
+        detail:items.map(i=>i.id+'：'+i.before.status+' → '+i.after.status+'；计划日期 '+(i.before.targetDate||'空')+' → '+(i.after.targetDate||'空')).join('\n')+
+          '\n提交前会核对当前字段。网站未承诺原子版本检查；结果不明不会重发。'});
+      return response===1;
+    }});
   issuance=officialIssuance({account:p,credential:official,requireVerified:()=>identity.requireVerified(),
     allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),request:(url,options)=>partition.fetch(url,options),
     onPrepared(){if(drawer&&panelKey==='connect'&&!panel.webContents.isDestroyed())panel.webContents.send('desk:official-prepared');},

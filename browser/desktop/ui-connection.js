@@ -25,16 +25,20 @@ function officialApiRow(account,current){
   const controls=el('div');controls.className='official-api-actions';
   const get=el('button','获取令牌'),save=el('button','验证并保存'),test=el('button','重新验证'),remove=el('button','仅移除本机令牌');
   const approve=el('button','查看生成请求'),ack=el('button','已核对官网'),purpose=el('p');
-  let configured=false,busy=true,generation;
+  const business=el('button');
+  let configured=false,busy=true,generation,businessEnabled=false;
   function refresh(){
     field.disabled=busy;save.disabled=busy||!field.value.trim();test.disabled=remove.disabled=busy;
     save.hidden=!current;test.hidden=remove.hidden=!current||!configured;
     approve.hidden=!generation?.pending;ack.hidden=!['unknown','uncaptured','storage_failed'].includes(generation?.lastOutcome);
     approve.disabled=ack.disabled=busy||!!generation?.busy;
+    business.hidden=!current||!configured;business.disabled=busy;
+    business.textContent=businessEnabled?'关闭业务 API':'启用业务 API';
     purpose.textContent=generation?.pending?'待确认：'+generation.pending.purpose:!ack.hidden?'上次生成需先在官网核对。':'';
     purpose.hidden=!purpose.textContent;
   }
   function render(result){
+    businessEnabled=result.businessEnabled===true;
     configured=result.configured;generation=result.generation;badge.textContent=generation?.pending?'待确认生成':apiLabels[result.check]||'状态未知';
     hint.textContent=result.provenance==='verified_session'?'由已核验的网页会话生成；未独立核验令牌归属或到期日。':'显示上次只读验证结果；不核验账号归属或确切到期日。';
   }
@@ -47,6 +51,7 @@ function officialApiRow(account,current){
     finally{busy=false;refresh();}
   }
   approve.onclick=()=>generationAction('officialApiApprove',generation?.pending?.id);
+  business.onclick=()=>work(async()=>{if(busy)return;busy=true;refresh();try{await api('officialApiBusiness',!businessEnabled);await loadInfo();}finally{busy=false;refresh();}});
   ack.onclick=()=>generationAction('officialApiAcknowledge');
   item.addEventListener('official-prepared',()=>{if(!busy)void loadInfo().then(refresh,()=>{});});
   async function run(op,params){
@@ -71,7 +76,7 @@ function officialApiRow(account,current){
   field.oninput=refresh;
   field.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();save.click();}};
   item.ontoggle=()=>{if(!item.open){field.value='';refresh();}};
-  controls.append(save,get,test,remove,approve,ack);
+  controls.append(save,get,test,remove,approve,ack,business);
   content.append(purpose,label,controls,notice,hint);
   if(!current)content.append(el('p','请在对应账号窗口管理令牌。'));
   item.append(summary,content);

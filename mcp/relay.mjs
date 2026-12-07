@@ -25,7 +25,7 @@ export const tools=[
   {name:'xutu_login',description:'在自动选中的MDY 计划站页使用浏览器已保存的账号登录。无参数，随后用 xutu_result 核实会话。',inputSchema:object({})},
   {name:'xutu_read',description:'无参读取当前计划摘要；传 planId（稳定 ID）读取计划分支、归属和当前权限。可传 tabId 指定标签页，或 command 执行完整 xutu.command/v1。按 jobId 取结果。',inputSchema:object({planId:{type:'string',minLength:1},tabId:{type:'integer',minimum:1},command:{type:'object'}})},{name:'xutu_preview',description:'预览一次写入，展示完整变更给用户；不会保存网站。',inputSchema:{...object({command:{type:'object'}}),required:['command']}},{name:'xutu_execute',description:'仅在用户明确同意已展示的预览后调用。approval必须是用户本次同意原文，不能编造。',inputSchema:{...object({previewJobId:{type:'string'},approval:{type:'string'}}),required:['previewJobId','approval']}},{name:'xutu_result',description:'获取任务状态。大回执可用 path 选字段、limit 分页，按 nextOffset 继续。dispatched/unknown 时不要重放写入。',inputSchema:{...object({jobId:{type:'string'},path:{type:'array',items:{type:'string'},description:'Relative to result; array indexes are strings.'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:16000}}),required:['jobId']}}];
 
-export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now(),pairingNonceTtlMs=120000,checkRelease,desktop=false,officialTokens}){
+export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now(),pairingNonceTtlMs=120000,checkRelease,desktop=false,officialTokens,officialBusiness}){
  if(!clientToken||!bridgeToken||clientToken.length<32||bridgeToken.length<32||clientToken===bridgeToken)throw Error('需要两枚不同的至少32字符密钥');
  const jobs=new Map();let lastBridge=null,activeBridge=null,leaseAt=null,bridgeProtocol=null,extensionVersion=null;
  const bridgeWait=jobWaiters(1),receiptWait=jobWaiters();
@@ -105,10 +105,11 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
    if(body.method!=='tools/call')return json(200,{jsonrpc:'2.0',id:body.id,error:{code:-32601,message:'Method not found'}});
    try{
     const {name,arguments:a={}}=body.params||{};let result;
-    if(desktop&&officialTokens&&name==='xutu_official_tokens'){
+    const official=name==='xutu_official_tokens'?officialTokens:name==='xutu_official_business'?officialBusiness:null;
+    if(desktop&&official){
      if(req.headers.origin)return json(403,{error:'ORIGIN_DENIED'});
      const abort=new AbortController();res.once('close',()=>abort.abort());
-     const data=await officialTokens(a,abort.signal);
+     const data=await official(a,abort.signal);
      if(!res.destroyed)return rpc({content:[{type:'text',text:JSON.stringify(data)}]});
      return;
     }

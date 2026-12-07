@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {read,save} from '../common.mjs';
 import {open,seal} from './vault.mjs';
 
@@ -43,6 +44,32 @@ export function officialAPI({request=globalThis.fetch,protect=seal,unprotect=ope
   }
   function result(account,outcome){return {outcome,...info(account)};}
   const pending=new Set();
+  const consentFile=account=>path.join(account.dir,'official-business-consent.json');
+  function assignment(account){
+    const record=load(account),username=owner(account);
+    if(!record?.protected||!username||(record.owner&&record.owner!==username))return null;
+    return {record,username,id:createHash('sha256').update(record.protected).digest('hex')};
+  }
+  function businessIdentity(account){
+    try{
+      const current=assignment(account),consent=read(consentFile(account));
+      return current&&current.record.check==='available'&&consent.id===current.id&&consent.username===current.username?current:null;
+    }catch{return null;}
+  }
+  function enableBusiness(account,expected){
+    const current=assignment(account);
+    if(!current||current.id!==expected||current.record.check!=='available'||pending.has(file(account)))return false;
+    save(consentFile(account),{id:current.id,username:current.username});return true;
+  }
+  function businessToken(account,id){
+    const current=businessIdentity(account);
+    if(!current||current.id!==id||pending.has(file(account)))throw Error('credential_changed');
+    let token=unprotect(current.record.protected);
+    if(current.record.provenance==='verified_session'){
+      const binding=JSON.parse(token);if(binding.owner!==current.username)throw Error('credential_changed');token=binding.token;
+    }
+    if(!validToken(token))throw Error('credential_locked');return token;
+  }
   async function verify(account,input,retest){
     const key=file(account);
     if(pending.has(key))return result(account,'busy');
@@ -93,7 +120,7 @@ export function officialAPI({request=globalThis.fetch,protect=seal,unprotect=ope
       return 'saved';
     }finally{pending.delete(key);}
   }
-  return {info,capture,save:(account,token)=>verify(account,typeof token==='string'?token.trim():null,false),
+  return {info,capture,enableBusiness,businessIdentity,businessToken,assignment,disableBusiness:account=>fs.rmSync(consentFile(account),{force:true}),save:(account,token)=>verify(account,typeof token==='string'?token.trim():null,false),
     test:account=>verify(account,null,true),remove(account){
       if(pending.has(file(account)))return result(account,'busy');
       try{fs.rmSync(file(account),{force:true});}catch{return result(account,'storage');}

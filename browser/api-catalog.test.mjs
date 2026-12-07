@@ -34,7 +34,7 @@ test('single refresh serves concurrent filtered requests; TTL finds new, removed
   assert.equal((await catalog.lookup({offset:1})).operations[0].deprecated,true);
   assert.equal((await catalog.lookup({method:'POST'})).total,0);
   assert.equal((await catalog.lookup({query:'NEW'})).total,1);
-  assert.equal((await catalog.lookup({path:'/tasks'})).authenticatedReads,'disabled_no_token_identity');
+  assert.equal((await catalog.lookup({path:'/tasks'})).authenticatedReads,'separate_user_assignment_required');
 });
 
 test('conditionally validates ETag; survives restart offline and retains valid timestamps on malformed refresh',async t=>{
