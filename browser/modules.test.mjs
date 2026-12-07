@@ -60,6 +60,7 @@ test('multi-account resolves scope before writing, overlaps independent accounts
  first.resolve();const result=await work;
  assert.deepEqual(calls,[['a','one'],['c','three'],['b','two']]);
  assert.deepEqual(result.results.map(r=>r.previewJobId),['one','two','three']);
+ assert.equal(Object.hasOwn(result,'followup'),false);
  assert.deepEqual(result.unprocessed,[]);
 });
 test('pending/unknown block only dependency or account uncertainty; deterministic failure and disconnected sibling do not stop work',async()=>{

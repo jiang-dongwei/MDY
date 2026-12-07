@@ -136,6 +136,5 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
     const targetId=step?.targetId??target?.target?.id??target?.params?.taskId??target?.params?.targetId??target?.params?.projectId??data?.task?.id;
     groups[key].push({accountId:r.accountId,previewJobId:r.previewJobId,jobId:r.jobId,requestId:r.requestId??row.preview?.command?.requestId,applicationId,targetId});
   }
-  return {...(results.some(r=>r.status==='success')?{followup:'回读变更后，请询问用户是否总结并保存为个人偏好。'}:{}),
-    results,groups,unprocessed:rows.filter(({result})=>['blocked','not_started'].includes(result?.status)).map(({item})=>item)};
+  return {results,groups,unprocessed:rows.filter(({result})=>['blocked','not_started'].includes(result?.status)).map(({item})=>item)};
 }
