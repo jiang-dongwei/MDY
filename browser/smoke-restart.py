@@ -99,57 +99,6 @@ class ProcessHandle:
         self.api.CloseHandle(self.handle)
 
 
-class PrivateDesktop:
-    """Non-input Windows desktop. Never switches the user's interactive desktop."""
-
-    def __init__(self, enabled):
-        self.handle = None
-        self.startup = subprocess.STARTUPINFO()
-        if not enabled:
-            return
-        self.name = "MDYRestartQA-" + uuid.uuid4().hex
-        self.api = ctypes.WinDLL("user32", use_last_error=True)
-        self.api.CreateDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPVOID,
-                                           wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
-        self.api.CreateDesktopW.restype = wintypes.HANDLE
-        self.api.CloseDesktop.argtypes = [wintypes.HANDLE]
-        # Desktop-specific rights, deliberately excluding DESKTOP_SWITCHDESKTOP.
-        self.handle = self.api.CreateDesktopW(self.name, None, None, 0, 0x00ff, None)
-        if not self.handle:
-            raise OSError(ctypes.get_last_error(), "CreateDesktopW")
-        self.startup.lpDesktop = self.name
-
-    def windows(self, visit):
-        user = ctypes.WinDLL("user32", use_last_error=True)
-        callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        if self.handle:
-            user.EnumDesktopWindows.argtypes = [wintypes.HANDLE, callback, wintypes.LPARAM]
-            user.EnumDesktopWindows(self.handle, callback(visit), 0)
-        else:
-            user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
-            user.EnumWindows(callback(visit), 0)
-
-    def visible_pid(self, pid):
-        user = ctypes.WinDLL("user32", use_last_error=True)
-        user.IsWindowVisible.argtypes = [wintypes.HWND]
-        user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        matched = []
-
-        def visit(hwnd, _):
-            owner = wintypes.DWORD()
-            user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == pid and user.IsWindowVisible(hwnd):
-                matched.append(hwnd)
-            return True
-
-        self.windows(visit)
-        return bool(matched)
-
-    def close(self):
-        if self.handle:
-            self.api.CloseDesktop(self.handle)
-
-
 class StdioMcp:
     def __init__(self, command, env, directory):
         self.process = subprocess.Popen(command, env=env, cwd=directory,
@@ -435,14 +384,17 @@ def seed_shortcuts(known, env, directory):
     return {str(p): digest(p) for p in paths}
 
 
-def close_installer_dialog(exe, desktop):
+def close_installer_dialog(exe):
     """Dismiss only the real diagnostic from the exact downloaded test EXE."""
     user = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     matched = []
 
+    @callback
     def visit(hwnd, _):
         cls = ctypes.create_unicode_buffer(100)
         user.GetClassNameW(hwnd, cls, len(cls))
@@ -464,7 +416,7 @@ def close_installer_dialog(exe, desktop):
             p.close()
         return True
 
-    desktop.windows(visit)
+    user.EnumWindows(visit, 0)
     return matched
 
 
@@ -492,12 +444,12 @@ def app_request(home, account, pid, op, *, wait=True, **params):
     return until(f"No renderer response ({op}, PID {pid})", response, 35)["result"]
 
 
-def smoke(args, directory, report, desktop):
+def smoke(args, directory, report):
     home = directory / "mdy-browser-qa-restart"
     home.mkdir()
     receipt = directory / "receipt.json"
     report.update(directory=str(directory), home=str(home), mode=args.mode, failure=args.failure,
-                  status="running", stages=[], visibility="private-desktop" if desktop.handle else "qa-hidden")
+                  status="running", stages=[], visibility="qa-hidden")
 
     def checkpoint(stage, **fields):
         report.update(fields)
@@ -512,8 +464,7 @@ def smoke(args, directory, report, desktop):
 
     def start(exe, *argv):
         return subprocess.Popen([exe, *argv], env=env, cwd=directory, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
-                                startupinfo=desktop.startup)
+                                stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
 
     def pointer(key):
         return (home / key).read_text(encoding="utf-8").strip()
@@ -544,8 +495,6 @@ def smoke(args, directory, report, desktop):
         require(not expected or value == expected.lower(), f"Installer SHA-256 mismatch (got {value})")
     require(old_hash != full_hash, "Select two distinct real installers")
     env, known = isolated_environment(directory, home)
-    if desktop.handle:
-        env.pop("MDY_QA_HIDDEN")
     checkpoint("Known Folder preflight passed", knownFolders=known,
                installerPaths={"old": str(old), "new": str(full), "component": str(component) if component else None},
                installerSHA256={"old": old_hash, "new": full_hash, "component": digest(component) if component else None})
@@ -599,7 +548,7 @@ def smoke(args, directory, report, desktop):
             report["instrumentedFiles"] = {baseline: instrument(old_dir, f.base)}
             start(home / "MDYPlan.exe").wait(timeout=15)
             for a in accounts[1:]:
-                start(old_dir / "engine/MDYWorkspace.exe", a, *([] if desktop.handle else ["--smoke"]))
+                start(old_dir / "engine/MDYWorkspace.exe", a, "--smoke")
             for a in accounts:
                 old_processes[a] = until(f"Old browser did not launch for {a}", lambda a=a: expected_process(a, baseline))
             snapshot = lambda a, pid: app_request(home, a, pid, "snapshot")
@@ -620,11 +569,8 @@ def smoke(args, directory, report, desktop):
                                     data["site"].get("marker") == "offline:" + title) else None
                 old_state[a] = until(f"Old tab has not loaded for {a}", lambda: tab_ready(a, pid))
                 require(old_state[a]["ipc"]["id"] == a and old_state[a]["ipc"]["version"] == baseline and
-                        old_state[a]["qa"] == (not desktop.handle) and old_state[a]["visible"] == bool(desktop.handle)
-                        and not old_state[a]["hidden"],
+                        old_state[a]["qa"] and not old_state[a]["visible"] and not old_state[a]["hidden"],
                         "Old window/IPC identity or QA visibility mismatch")
-                if desktop.handle:
-                    require(desktop.visible_pid(pid), "Old visible HWND was not on the private desktop")
                 require(relay(profiles[a])["serverInfo"]["name"] == "xutu-terminal", "Old renderer relay not ready")
             mcp = StdioMcp([mcp_command["command"], *mcp_command["args"]], env, directory)
             initial_mcp = mcp.call("initialize")["serverInfo"]
@@ -671,9 +617,8 @@ def smoke(args, directory, report, desktop):
             click_file = home / "qa-restart" / foreground / "click.json"
             click = until("Renderer did not invoke restart button", lambda: read(click_file), 12)
             require(click["text"] == CLICK_TEXT and click["href"].endswith("rail.html?panel=1") and
-                    click["qa"] == (not desktop.handle) and click["nativeVisible"] == bool(desktop.handle),
-                    "Incorrect triggering renderer")
-            checkpoint("Restart button clicked in real renderer", click=click)
+                    click["qa"] and not click["nativeVisible"], "Incorrect triggering renderer")
+            checkpoint("Restart button clicked in real QA-hidden renderer", click=click)
             if args.failure == "missing-download":
                 def shown_failure():
                     data = app_request(home, foreground, old_pid, "restartButton", label=CLICK_TEXT)
@@ -701,7 +646,7 @@ def smoke(args, directory, report, desktop):
                         "Target browser did not report the injected boot failure")
                 require(mcp.call("initialize")["serverInfo"] == initial_mcp, "MCP did not return to original version")
                 dismissed = until("Native installer diagnostic dialog did not appear",
-                                  lambda: close_installer_dialog(cached, desktop), 10)
+                                  lambda: close_installer_dialog(cached), 10)
                 checkpoint("Target boot failure was reported and rolled back by the native updater", status="passed",
                            restartDiagnostic=diagnostic, dismissedInstallerPids=dismissed)
                 return
@@ -709,7 +654,7 @@ def smoke(args, directory, report, desktop):
             require(pointer("previous") == baseline, "Normal updater did not retain previous pointer")
             if args.expect_shortcut_block:
                 dismissed = until("Expected native installer dialog did not appear",
-                                  lambda: close_installer_dialog(cached, desktop), 15)
+                                  lambda: close_installer_dialog(cached), 15)
                 for a in accounts:
                     require(not (profiles[a] / "window.json").exists() and (profiles[a] / "restart-tabs.json").exists(),
                             "Old installer appeared to relaunch despite the locked shortcut")
@@ -738,10 +683,7 @@ def smoke(args, directory, report, desktop):
                     data = until(f"New tab did not restore for {a}", lambda: tab_ready(a, new.pid))
                     new_state[a] = data
                     require(data["ipc"]["id"] == a and data["ipc"]["version"] == target and data["ipc"]["theme"] == "coral"
-                            and data["qa"] == (not desktop.handle)
-                            and data["visible"] == bool(desktop.handle and not data["hidden"]), "New renderer IPC/visibility mismatch")
-                    if desktop.handle and data["visible"]:
-                        require(desktop.visible_pid(new.pid), "New visible HWND was not on the private desktop")
+                            and data["qa"] and not data["visible"], "New renderer IPC/QA visibility mismatch")
                     require(data["dom"]["tabs"] == old_state[a]["dom"]["tabs"] and data["ipc"]["tabs"] == old_state[a]["ipc"]["tabs"],
                             "New renderer lost tab order or active tab")
                     require(relay(profiles[a])["serverInfo"]["name"] == "xutu-terminal", "New browser relay not ready")
@@ -779,13 +721,6 @@ def smoke(args, directory, report, desktop):
              for a, p in profiles.items()}
         for a, p in profiles.items():
             (p / "qa-close").touch()
-            if desktop.handle:
-                try:
-                    pid = current_pid(a)
-                except FileNotFoundError:
-                    continue
-                if any(h.pid == pid and not h.exited() for h in handles):
-                    write(p / "exit-background.json", {"pid": pid})
         if mcp:
             mcp.close()
         for proc in handles:
@@ -809,8 +744,6 @@ def main():
     parser.add_argument("--expect-shortcut-block", action="store_true",
                         help="For legacy reproduction: require the native dialog and no relaunch after activating target")
     parser.add_argument("--restart-timeout", type=float, default=25)
-    parser.add_argument("--private-desktop", action="store_true",
-                        help="Use normal visible windows on a separate non-input Win32 desktop")
     args = parser.parse_args()
     if args.expect_shortcut_block and args.failure != "locked-shortcut":
         parser.error("--expect-shortcut-block requires --failure locked-shortcut")
@@ -819,15 +752,12 @@ def main():
     directory.mkdir(parents=True)
     print(f"Evidence: {directory}", flush=True)
     report = {}
-    desktop = PrivateDesktop(args.private_desktop)
     try:
-        smoke(args, directory, report, desktop)
+        smoke(args, directory, report)
     except BaseException as error:
         report.update(status="failed", error=str(error))
         write(directory / "receipt.json", report)
         raise
-    finally:
-        desktop.close()
 
 
 if __name__ == "__main__":
