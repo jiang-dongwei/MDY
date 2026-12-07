@@ -12,6 +12,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("installer", type=Path)
 parser.add_argument("evidence", type=Path)
 parser.add_argument("--previous-installer", type=Path, help="Use the real previous full installer instead of a version-renamed fixture")
+parser.add_argument("--expected-previous-sha256", help="Verify the released baseline digest before running the installer")
+parser.add_argument("--no-screenshots", action="store_true", help="Skip Edge screenshot capture; still write the JSON receipt")
 args = parser.parse_args()
 installer = args.installer.resolve(strict=True)
 evidence = args.evidence.resolve()
@@ -48,6 +50,10 @@ def hidden(version_dir, account):
 
 
 initial_installer = args.previous_installer.resolve(strict=True) if args.previous_installer else installer
+if args.expected_previous_sha256:
+    assert args.previous_installer, 'An official baseline installer path is required with --expected-previous-sha256'
+    with initial_installer.open('rb') as f:
+        assert hashlib.file_digest(f, 'sha256').hexdigest() == args.expected_previous_sha256.lower(), 'Baseline digest mismatch'
 run(initial_installer, "--test-install")
 # Repeat with a live account lock; both regular and updater paths must succeed without touching the session.
 lock=root/'profiles'/'installation-fixture'/'session.lock'
@@ -272,7 +278,7 @@ candidate_probe = r"""
     }
     openPanel('guide',false);
     await panel.webContents.executeJavaScript('guideSection="功能";show("guide")');
-    if(await panel.webContents.executeJavaScript('/反馈|上报|mdy_feedback/.test(document.querySelector("#body").textContent)'))throw Error('Retired guide text');
+    if(await panel.webContents.executeJavaScript('/反馈|上报|mdy_feedback|上传回报|总结并/.test(document.querySelector("#body").textContent)'))throw Error('Retired guide text');
     openPanel('preferences',false);
     await panel.webContents.executeJavaScript('show("preferences")');
     if(!await panel.webContents.executeJavaScript('document.querySelector("#body textarea").value==="保留我的数字回复"&&!document.querySelector("#body input[type=checkbox]").checked'))throw Error('Preference editor or saved choice lost');
@@ -286,6 +292,8 @@ candidate_probe = r"""
 """
 offline_guard = r"""
   if(qa){
+    app.commandLine.appendSwitch('disable-background-networking');
+    app.commandLine.appendSwitch('disable-component-update');
     const originalFetch=globalThis.fetch;
     globalThis.fetch=async (address,options)=>{
       const url=new URL(address.url||address);
@@ -324,7 +332,7 @@ login_fixture = r"""
     });
   }
 """
-for before, after in [
+replacements = [
     ("let repositoryTab;", "let qaClipboard;let repositoryTab;"),
     ("clipboard.writeText(guidePhrases[value]);", "qaClipboard=guidePhrases[value];"),
     ("clipboard.writeText(html);", "qaClipboard=html;"),
@@ -333,7 +341,13 @@ for before, after in [
     ("download(release,path.join(home,'downloads'))", "download(release,path.join(home,'downloads'),async url=>{if(url!==" + json.dumps('https://raw.githubusercontent.com/jiang-dongwei/MDY/'+tag+'/browser/distribution/windows-update.exe') + ")throw Error('Unexpected component URL');return new Response((await import('node:stream')).Readable.toWeb(fs.createReadStream(" + json.dumps(str(component)) + ")));})"),
     ("spawn(file,['--update','--wait-pid'", "spawn(file,['--test-install','--update','--wait-pid'"),
     ("await evaluate();", "await evaluate();" + probe),
-]:
+]
+if args.previous_installer:
+    replacements.extend([
+        ("String(process.pid),'--restart'", "String(process.pid)"),
+        ('boot().catch(e=>', offline_guard+'\nboot().catch(e=>'),
+    ])
+for before, after in replacements:
     assert source.count(before) == 1, before
     source = source.replace(before, after)
 main_file.write_text(source, encoding="utf-8")
@@ -380,12 +394,15 @@ try:
     assert retired.get('isError') and '未知工具' in retired['content'][0]['text'], retired
     init=request("initialize",2)
     assert init["serverInfo"]["version"] == version and "保留我的数字回复" in init["instructions"]
+    if version == '0.9.13':
+        assert not any(word in init['instructions'] for word in ['总结并', '上传回报', '提交回报'])
     prefs=request_tool('mdy_preferences',{'action':'read'},201)
     assert prefs['text']=='保留我的数字回复' and prefs['revision']==7 and not prefs['share'], prefs
     assert_legacy_untouched()
     assert 'site.permissions' in new_tools['mdy_site']['inputSchema']['properties']['op']['enum']
     if args.previous_installer:
-        assert 'mdy_read_batch' not in old_tools
+        if tuple(map(int,old.split('.'))) < (0,9,11):
+            assert 'mdy_read_batch' not in old_tools
         if old == '0.9.10':
             assert {'mdy_batch','mdy_receipt','mdy_feedback'}.issubset(old_tools)
             assert 'site.permissions' in old_tools['mdy_site']['inputSchema']['properties']['op']['enum']
@@ -401,16 +418,18 @@ finally:
         except subprocess.TimeoutExpired: child.terminate()
 (profile / "qa-close").unlink(missing_ok=True)
 old_pid=child.pid
-try:
+def verify_relaunch():
     wait_for(lambda: (profile / "qa-ui.json").exists() and read(profile / "qa-ui.json").get("version")==version and read(profile / "qa-ui.json").get("pid")!=old_pid)
     assert not read(profile / "qa-ui.json")["visible"]
     assert read(profile / 'qa-ui.json')['controls']==['connect','accounts','preferences','copyDom','guide','updates','settings','github']
     status = json.loads(run(current_dir / "runtime/node.exe", current_dir / "browser/cli.mjs", "status", account).stdout)
     assert status.get("ok", True) and ("5.4.0" in str(status) or status.get("status")), status
     print("Installed browser relaunch and status:", status, flush=True)
-finally:
-    (profile / "qa-close").touch()
-    wait_for(lambda: not list((root/"profiles").glob("*/session.lock")))
+if not args.previous_installer:
+    try: verify_relaunch()
+    finally:
+        (profile / "qa-close").touch()
+        wait_for(lambda: not list((root/"profiles").glob("*/session.lock")))
 if args.previous_installer:
     # Instrument only the disposable installed copy. The synthetic HTTPS handler prevents real sign-in.
     candidate_main=current_dir/'browser/desktop/main.mjs'
@@ -426,11 +445,18 @@ if args.previous_installer:
     proof=root/'candidate-smoke.json'
     for stage in [1,2]:
         (profile/'qa-close').unlink(missing_ok=True)
-        child=hidden(current_dir,account)
+        child=None
+        if stage == 1:
+            # Use the fixed launcher after adding synthetic transport hooks, so no uninstrumented
+            # release build can open a live session or contact the production site during the test.
+            run(root / 'MDYPlan.exe')
+        else:
+            child=hidden(current_dir,account)
         try:
-            wait_for(lambda: (proof.exists() and read(proof).get('stage')==stage) or child.poll() is not None)
+            wait_for(lambda: (proof.exists() and read(proof).get('stage')==stage) or (child and child.poll() is not None) or (profile/'last-error.json').exists())
             assert proof.exists() and read(proof).get('stage')==stage,read(profile/'last-error.json')
             if stage == 1:
+                verify_relaunch()
                 ticket=request_tool('mdy_read_batch',{'accountId':account,'items':[{'op':'records.projectTodos'},{'op':'records.listSummary'},{'op':'site.session'}]},20)
                 for seq in range(21,51):
                     result=request_tool('mdy_receipt',{'accountId':account,'jobId':ticket['jobId']},seq)
@@ -446,8 +472,10 @@ if args.previous_installer:
                 time.sleep(16)
         finally:
             (profile/'qa-close').touch()
-            child.wait(12)
-        assert child.returncode==0
+            if child:
+                child.wait(12)
+                assert child.returncode==0
+            wait_for(lambda: not list((root/'profiles').glob('*/session.lock')))
         assert_legacy_untouched()
         assert not (root/'unexpected-legacy-access.json').exists() and not (root/'unexpected-network.json').exists()
     assert read(proof)=={'stage':2,'loggedOut':'logged_out','verified':True}
@@ -464,8 +492,9 @@ assert (Path(env['CODEX_HOME'])/'config.toml').read_bytes()==codex_before
 gateway.stdin.close()
 gateway.wait(10)
 edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
-for source,name,width,height in [('guide.html','使用说明.png',332,455),('settings.html','配色.png',332,455),('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
-    run(edge,'--headless','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
+if not args.no_screenshots:
+    for source,name,width,height in [('guide.html','使用说明.png',332,455),('settings.html','配色.png',332,455),('accounts.html','账号.png',332,420),('preferences.html','偏好.png',332,420),('connect.html','连接.png',332,420),('update.html','更新提示.png',302,250),('shell.html','浏览器控件.png',1050,620)]:
+        run(edge,'--headless','--disable-background-networking','--disable-gpu','--no-first-run','--hide-scrollbars','--user-data-dir='+str(root/'capture'), '--window-size='+str(width)+','+str(height),'--screenshot='+str(evidence/name),(root/source).as_uri())
 (evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
     "更新来源": "隔离夹具：正式备用地址路径、模拟 API 403、本地组件校验；未测试线上传播", "MCP": "原连接收到工具列表变化；批读可发现；旧反馈调用被拒；回滚仅检查旧工具集合，未启动旧浏览器",
     "旧反馈待发数据": "保留原字节；候选两次启动无读取和发送" if args.previous_installer else "保留原字节",
