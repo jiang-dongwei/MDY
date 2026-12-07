@@ -27,6 +27,7 @@ export function storeFor(profile){
   };
 }
 export function storedLogin(p){return storeFor(p).get(loginKey);}
+export function forgetLogin(p){storeFor(p).remove(loginKey);}
 export function loginInfo(p){
   let record;try{record=storeFor(p).get(loginKey);}catch{return {account:'',saved:true,enabled:false,locked:true};}
   return {account:record?.account||'',saved:!!record?.password,enabled:!!record && record.enabled!==false};

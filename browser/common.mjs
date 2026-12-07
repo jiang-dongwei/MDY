@@ -25,10 +25,10 @@ export function profiles() {
   if (!fs.existsSync(root)) return [];
   return fs.readdirSync(root).filter(n=>/^[a-f0-9]{12}$/.test(n) && fs.existsSync(path.join(root,n,'profile.json'))).map(profile).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
 }
-export function createProfile(name,requestedSlot) {
+export function createProfile(name,requestedSlot,{neutral=false}={}) {
   name=String(name||'').trim();
   if (!name || name.length>40 || /[\x00-\x1f]/.test(name)) throw Error('请输入 1 至 40 字的账号窗口名称');
-  if (profiles().some(p=>p.name===name)) throw Error('已经有同名账号窗口');
+  if (!neutral&&profiles().some(p=>p.name===name)) throw Error('已经有同名账号窗口');
   const rows=profiles();
   let slot=requestedSlot || 1;
   if(requestedSlot===undefined)while(rows.some(p=>p.slot===slot))slot++;

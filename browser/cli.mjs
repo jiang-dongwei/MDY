@@ -23,7 +23,7 @@ async function main(){
   if(op==='launch'||op==='restart'){
     if(op==='restart'&&arg!==settings.version)throw Error('重启目标版本不一致');
     let p=profiles().sort((a,b)=>a.slot-b.slot)[0];
-    if(!p){try{p=createProfile('账号 1',1);}catch(e){p=profiles()[0];if(!p)throw e;}}
+    if(!p){try{p=createProfile('登录计划站',1,{neutral:true});}catch(e){p=profiles()[0];if(!p)throw e;}}
     const chosen=path.join(home,'active-profile.json');
     if(fs.existsSync(chosen)){const preferred=profiles().find(a=>a.id===read(chosen).id);if(preferred)p=preferred;}
     const restart=path.join(home,'restart-accounts.json'),args=['--launch-group'];

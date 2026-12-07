@@ -1,11 +1,11 @@
 async function show(key,preserve=false){
   if(!key){await api('dismiss');return;}
   section=key;
-  $('accountBack').hidden=!['edit','add'].includes(key);
+  $('accountBack').hidden=key!=='login';
   $('drawer').hidden=false;
   if(!preserve)status('');
   $('body').replaceChildren();
-  $('title').textContent=({guide:'计划站使用说明',connect:'连接 AI',accounts:'账号',edit:'账号资料',add:'添加账号',preferences:'偏好',updates:'更新',settings:'设置',error:'提示'})[key];
+  $('title').textContent=({guide:'计划站使用说明',connect:'连接',accounts:'账号',login:'登录计划站',preferences:'偏好',updates:'更新',settings:'设置',error:'提示'})[key];
   await cards.get(key)?.();
 }
 let copyStatusTimer;
@@ -20,12 +20,13 @@ copyButton.onclick=async()=>{
   finally{copyButton.disabled=false;copyStatusTimer=setTimeout(()=>{notice.textContent='';},6500);}
 };
 for(const b of document.querySelectorAll('[data-op]:not([data-op=copyDom])'))b.onclick=()=>work(()=>b.dataset.op==='github'?api(b.dataset.op):api('panel',b.dataset.op));
-$('accountBack').onclick=()=>work(()=>show('accounts'));
+$('accountBack').onclick=()=>work(()=>api('panel','accounts'));
 $('dismiss').onclick=()=>work(()=>api('dismiss'));
 window.desk.onPanel(key=>{
   updateNotice=null;work(()=>show(key));
 });
 window.desk.onHidden(()=>{updateNotice=null;});
+window.desk.onHidden(()=>{if(section==='login')for(const field of $('body').querySelectorAll('input[type=password]'))field.value='';});
 if(panelMode){
   new ResizeObserver(()=>api('resizePanel',Math.ceil($('drawer').getBoundingClientRect().height)+2)).observe($('drawer'));
   document.addEventListener('keydown',e=>{if(e.key==='Escape')api('dismiss');});

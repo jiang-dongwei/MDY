@@ -1,7 +1,7 @@
 'use strict';
 const panelMode=location.search==='?panel=1';
 document.documentElement.classList.toggle('panel',panelMode);
-const drafts=new Map(),choicesById=new Map();
+const choicesById=new Map();
 const $=id=>document.getElementById(id);
 const api=(op,val)=>window.desk.action(op,val);
 let state,section,selected,updateNotice,connected='',lastActive,tabSignature='',editingAddress=false;

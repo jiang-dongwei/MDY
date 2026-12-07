@@ -13,7 +13,8 @@ import {address,highlights} from './navigation.mjs';
 import {themeSamples,appearanceChoices,shellTheme,changeAppearance} from './themes.mjs';
 import {profileIdentity} from './identity.mjs';
 import {readIdentity} from '../common.mjs';
-import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
+import {storedLogin,loginInfo,saveLogin,forgetLogin} from './accounts.mjs';
+import {verifiedProfiles,loginUsername} from './verified-profiles.mjs';
 import {apiAccessPage,officialAPI} from './official-api.mjs';
 import {officialIssuance} from './official-issuance.mjs';
 import {attachTerminal} from './host.mjs';
@@ -30,6 +31,9 @@ const origin='https://plan.fpgabbs.cn',start=origin+'/workspace.html#projectTodo
 const id=process.argv.find(a=>/^[0-9a-f]{12}$/.test(a));
 const qa=process.argv.includes('--smoke') && path.basename(home).startsWith('mdy-browser-qa-');
 const p=profile(id);
+const identities=verifiedProfiles(home,{profiles,loginInfo,canAdopt:a=>!connectionIds().includes(a.id)&&
+  !['access.json','official-api.json','official-issuance.json'].some(file=>fs.existsSync(path.join(a.dir,file)))});
+const foreground=()=>!qa&&!hidden&&!!win?.isVisible()&&!win.isMinimized()&&win.isFocused();
 let hidden=process.argv.includes('--background');
 let owner=Number(process.argv.find(a=>a.startsWith('--owner='))?.slice(8));
 let staged=null,prompting=false,panel=null,panelKey='',panelHeight=178,restarting=false;
@@ -58,7 +62,21 @@ let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
 let apiAccessWindow;
-const official=officialAPI({owner:account=>storedLogin(account)?.account});
+const official=officialAPI({owner:account=>identities.describe(account).account});
+let seenIdentity,sessionCheck;
+function inspectSession(){
+  if(!identity||!foreground()||sessionCheck)return sessionCheck;
+  sessionCheck=identity.inspect().then(info=>{
+    win?.setTitle('MDY 计划站 · '+identities.describe(p).name);
+    const signature=JSON.stringify([info.verified,info.session,info.actor,info.target]);
+    if(seenIdentity!==signature){
+      seenIdentity=signature;broadcast();
+      if(drawer&&panelKey==='connect')panel.webContents.send('desk:identity-changed');
+    }
+    return info;
+  }).catch(()=>null).finally(()=>{sessionCheck=null;});
+  return sessionCheck;
+}
 let issuance;
 let webDownloads;
 const shellState=shellStatePublisher();
@@ -74,13 +92,13 @@ function captionOverlay(theme){
   return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
 }
 const views=new Map(), timers=[], recentTabs=new Set();
-const panels=new Set(['connect','accounts','preferences','guide','updates','settings','downloads','error']);
+const panels=new Set(['connect','accounts','login','preferences','guide','updates','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function openApiAccess(){
   if(apiAccessWindow&&!apiAccessWindow.isDestroyed()){apiAccessWindow.focus();return;}
   // Share only this account's website partition, not the desktop bridge or MCP tab list.
-  const child=new BrowserWindow({parent:win,title:'计划站 API 接入 · '+p.name,width:850,height:660,show:false,
+  const child=new BrowserWindow({parent:win,title:'计划站 API 接入 · '+identities.describe(p).name,width:850,height:660,show:false,
     webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
   apiAccessWindow=child;
   child.on('closed',()=>{apiAccessWindow=null;});
@@ -93,7 +111,7 @@ function openApiAccess(){
   child.once('ready-to-show',()=>{if(!qa)child.show();});
   return child.loadURL(apiAccessPage).catch(()=>{if(!child.isDestroyed())child.close();throw Error('无法打开官方 API 页面');});
 }
-function model(){return {theme:shellTheme(readAppearance()),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
+function model(){return {theme:shellTheme(readAppearance()),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:identities.describe(p).name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:identities.describe(a).name,slot:a.slot})),
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
@@ -136,6 +154,7 @@ function create(url){
   wc.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url)||url==='about:blank')setImmediate(()=>create(url));return {action:'deny'};});
   wc.on('focus',hidePanel);wc.on('page-title-updated',broadcast);wc.on('did-navigate',broadcast);wc.on('did-navigate-in-page',broadcast);
   wc.on('before-input-event',(event,input)=>keyboard(event,input));wc.on('did-finish-load',()=>{if(siteURL(wc.getURL())){
+    void inspectSession();
     terminal?.loaded(wc.id);syncSidebar(wc.id).catch(()=>{});}broadcast();});
   wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3&&win&&!win.isDestroyed())
     shellState.send({...model(),error:'网页加载失败，可从地址栏刷新。'},[win.webContents],{force:true});});
@@ -180,8 +199,8 @@ async function updates(){if(checking)return checking;checking=(async()=>{
     checkError='';
   }catch(e){checkError=e.message;}
 })().finally(()=>{checking=null;broadcast();maybeNotify();});broadcast();return checking;}
-function spawnAccount(pid,background=false){
-  const args=[pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[])];
+function spawnAccount(pid,background=false,login=false){
+  const args=[pid,...(background?['--background','--owner='+process.pid]:[]),...(qa?['--smoke']:[]),...(login?['--login-panel']:[])];
   const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
   const child=spawn(process.execPath,args,{cwd:home,env,detached:true,stdio:'ignore'});
   child.once('error',e=>log('账号窗口未能打开：'+e.message));child.unref();
@@ -249,7 +268,29 @@ async function actions(op,value){
     case 'updates': await updates();return model();
     case 'accounts':{
       const mine=await identity.inspect().catch(()=>({message:'会话未核验'}));
-      return profiles().map(a=>({id:a.id,name:a.name,...loginInfo(a),...(a.id===id?{identity:mine}:{})}));
+      return profiles().filter(a=>a.id===id||identities.describe(a).account).map(a=>({id:a.id,...identities.describe(a),...(a.id===id?{identity:mine}:{})}));
+    }
+    case 'newAccount':{
+      if(!identities.describe(p).account&&identities.canAdopt(p)&&!loginInfo(p).locked){openPanel('login');return;}
+      const a=createProfile('登录计划站',undefined,{neutral:true});hidePanel();spawnAccount(a.id,false,true);return;
+    }
+    case 'webLogin':hidePanel();create(start);return;
+    case 'signIn':{
+      if(!foreground()||!loginUsername(value?.account)||typeof value.password!=='string'||!value.password.length||value.password.length>300||value.password.includes('\0'))throw Error('请填写有效账号和密码');
+      try{const result=await identity.signIn(value,username=>{
+        const login=identities.describe(p);
+        if(login.locked||(!login.account&&!identities.canAdopt(p))||(login.account&&login.account!==username)||identities.owner(username,id))throw Error('请在账号专用窗口登录');
+      },record=>saveLogin(p,record));await inspectSession();return result;}
+      catch(error){throw Error(error.code==='MANUAL_VERIFICATION'?'请在网页完成本人验证':'未能登录或核验账号，请检查账号、密码或在网页完成验证');}
+    }
+    case 'forgetLogin':if(!identities.bound(p))throw Error('请先核验账号身份');forgetLogin(p);return;
+    case 'openIdentityWindow':{
+      const mine=await identity.inspect();if(!mine.target||value!==mine.target)throw Error('请从账号列表打开独立窗口');
+      spawnAccount(mine.target);return;
+    }
+    case 'openAccountWindow':{
+      const a=profile(value);if(!identities.describe(a).account)throw Error('此账号尚未核验');
+      if(a.id!==id)spawnAccount(a.id);return;
     }
     case 'guidePhrases':return guidePhrases;
     case 'copyGuidePhrase':
@@ -279,19 +320,9 @@ async function actions(op,value){
         info=await readIdentity(cfg,a.id,true);
       }
       if(!info.verified)throw Error('未切换成功：'+info.message);
-      save(path.join(home,'active-profile.json'),{id:a.id});
       if(a.id!==id)spawnAccount(a.id);
       return;
     }
-    case 'add': {if(!value.account?.trim()||!value.password||value.password.length>300||!/^[a-zA-Z0-9._@-]{1,100}$/.test(value.account.trim()))throw Error('请填写有效账号和密码');
-      if(profiles().some(x=>loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');
-      const a=createProfile(value.name||value.account);saveLogin(a,value);if(value.enabled&&a.id!==id)spawnAccount(a.id,true);if(value.enabled&&a.id===id)for(const v of views.values())if(siteURL(v.webContents.getURL()))terminal.loaded(v.webContents.id);broadcast();return a.id;}
-    case 'saveAccount':{const a=profile(value.id),old=loginInfo(a);
-      const identity=old.account||(old.locked&&/^[a-zA-Z0-9._@-]{1,100}$/.test(a.name)?a.name:'');
-      if(identity&&old.saved&&identity!==value.account.trim())throw Error('请通过添加账号使用其他身份');
-      if(profiles().some(x=>x.id!==a.id&&loginInfo(x).account===value.account.trim()))throw Error('此账号已保存');saveLogin(a,value);
-      if(a.id===id&&value.enabled){const v=[...views.values()].find(v=>siteURL(v.webContents.getURL()));if(v)terminal.loaded(v.webContents.id);}
-      if(a.id!==id&&value.enabled)spawnAccount(a.id,true);return;}
     case 'copyDom':{
       hidePanel();
       const tabId=current(),wc=views.get(tabId).webContents;
@@ -344,6 +375,7 @@ async function actions(op,value){
       if(!Array.isArray(value))throw Error('请选择账号');
       if(!value.length){save(path.join(home,'workspace-access.json'),{ids:[]});return {sessions:[],registered:false};}
       const selected=[...new Set(value)].map(profile);
+      if(selected.some(a=>!identities.describe(a).account))throw Error('请先登录计划站');
       if(selected.some(a=>a.id===id)&&![...views.values()].some(v=>siteURL(v.webContents.getURL())))create(start);
       for(const a of selected)if(a.id!==id&&!life(a))spawnAccount(a.id,true);
       const sessions=[];
@@ -437,7 +469,7 @@ async function boot(){
   win.on('blur',hidePanel);win.webContents.on('focus',()=>{if(!prompting)hidePanel();});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
   win.webContents.on('before-input-event',keyboard);win.on('resize',layout);
-  win.on('focus',()=>{broadcast();maybeNotify();});win.on('closed',()=>{if(panel&&!panel.webContents.isDestroyed())panel.webContents.close();for(const v of views.values())if(!v.webContents.isDestroyed())v.webContents.close();views.clear();app.quit();});
+  win.on('focus',()=>{broadcast();maybeNotify();void inspectSession();});win.on('closed',()=>{if(panel&&!panel.webContents.isDestroyed())panel.webContents.close();for(const v of views.values())if(!v.webContents.isDestroyed())v.webContents.close();views.clear();app.quit();});
   const partition=session.fromPartition('persist:plan');
   webDownloads=attachDownloads(partition,{
     owner:win,
@@ -461,7 +493,7 @@ async function boot(){
   }
   identity=profileIdentity(id,()=>storedLogin(p),authRequest,async()=>{
     for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
-  });
+  },{observe:site=>identities.observe(p,site,{foreground:foreground()})});
   const closing=new AbortController();win.once('closed',()=>closing.abort());
   issuance=officialIssuance({account:p,credential:official,requireVerified:()=>identity.requireVerified(),
     allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),request:(url,options)=>partition.fetch(url,options),
@@ -488,6 +520,7 @@ async function boot(){
     const chromeSender=event.sender===win.webContents&&event.senderFrame?.url===localPage;
     if(!(panelSender||chromeSender)||event.senderFrame!==event.sender.mainFrame)throw Error('未知面板');
     if(typeof op==='string'&&op.startsWith('officialApi')&&!(panelSender&&drawer&&panelKey==='connect'))throw Error('请先打开连接面板');
+    if(['signIn','forgetLogin'].includes(op)&&!(panelSender&&drawer&&panelKey==='login'))throw Error('请先打开登录面板');
     return actions(op,val);
   });
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
@@ -508,7 +541,12 @@ async function boot(){
   }
   await readPreferences().catch(()=>log('暂未读取本机个人偏好'));
   writeLife();log(hidden?'后台账号已启动':'浏览器已启动');booted=true;
-  if(!qa&&!hidden){win.show();if(failedSwitch)openPanel('accounts');else if(restoreGuide)openPanel('guide');}
+  if(!qa&&!hidden){
+    win.show();
+    if(process.argv.includes('--login-panel')||!identities.describe(p).account&&!hadTabs)openPanel('login');
+    else if(failedSwitch)openPanel('accounts');else if(restoreGuide)openPanel('guide');
+    void inspectSession();
+  }
   if(process.argv.includes('--launch-group'))restoreAccounts(process.argv);
   if(hadTabs)fs.rmSync(tabsFile,{force:true});
   ready(process.argv);
@@ -518,6 +556,15 @@ async function boot(){
   timers.push(setInterval(()=>{if(!hidden)updates();},5*60*1000));
   fs.watchFile(themePath,{interval:700,persistent:false},broadcast);
   timers.push(setInterval(maybeNotify,5000));
+  let inspectedCookie=false;
+  const cookieChange=(_event,cookie)=>{
+    const domain=cookie.domain?.replace(/^\./,''),host=new URL(origin).hostname;
+    if(domain&&(host===domain||host.endsWith('.'+domain)))inspectedCookie=true;
+  };
+  partition.cookies.on('changed',cookieChange);win.once('closed',()=>partition.cookies.off('changed',cookieChange));
+  timers.push(setInterval(()=>{
+    if(inspectedCookie&&foreground()&&views.has(active)&&siteURL(views.get(active).webContents.getURL())&&!sessionCheck){inspectedCookie=false;void inspectSession();}
+  },1000));
   if(qa){const qaFile=path.join(p.dir,'qa-ui.json');
     const evaluate=async()=>{const result=await win.webContents.executeJavaScript('({width:document.getElementById("rail").getBoundingClientRect().width,address:!!document.getElementById("address"),tabs:!!document.getElementById("tabs"),controls:[...document.querySelectorAll("[data-op]")].map(b=>b.dataset.op)})');save(qaFile,{...result,pid:process.pid,version:settings.version,visible:win.isVisible(),embedded:views.size,native:true});};await evaluate();
     timers.push(setInterval(()=>{if(fs.existsSync(path.join(p.dir,'qa-close')))app.quit();},250));}

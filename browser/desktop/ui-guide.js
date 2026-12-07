@@ -30,7 +30,7 @@ cards.set('guide',async()=>{
   }
   if(guideSection==='账号'){
     note('首次使用：点「账号」→「添加账号」，保存账号和密码。多账号时点「切换」，核对目标账号旁的「当前」。');
-    picture('accounts','账号列表中的当前账号、切换和添加账号按钮');
+    picture('accounts','账号列表与添加账号入口');
   }else if(guideSection==='连接'){
     note('侧栏点「连接」，选好账号再点「连接」。保持浏览器打开，在支持本机 MCP 的 AI 中发送下句话。');
     phrase('connect','首次核验');
