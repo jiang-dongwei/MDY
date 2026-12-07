@@ -8,6 +8,7 @@ import {loadPreviewBatch} from '../bridge.mjs';
 import {confirmation,workflowTool,workflow} from './workflow.mjs';
 import {preferenceTool,preferences,readPreferences} from './preferences.mjs';
 import {reservations} from './write-reservations.mjs';
+import {apiCatalog,apiCatalogTool,catalogPeriod} from './api-catalog.mjs';
 const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
@@ -15,13 +16,13 @@ const tools=[
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
   {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
   {name:'mdy_receipt',description:'按原账号与 jobId 读取回执；queued/dispatched 仍可查询，不重发。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
-  ...domains,readBatchTool,multiTool,workflowTool,preferenceTool
+  ...domains,readBatchTool,multiTool,workflowTool,preferenceTool,apiCatalogTool
 ];
 export function access(p){
   const file=p?path.join(p.dir,'access.json'):path.join(home,'workspace-access.json');
   return fs.existsSync(file)?read(file).ids:(p?[p.id]:[]);
 }
-export async function dispatch(p,name,args){
+export async function dispatch(p,name,args,catalog=apiCatalog){
   const list=()=>access(p);
   const resolve=id=>{
     const ids=list();if(id===undefined&&ids.length===1)id=ids[0];
@@ -30,6 +31,7 @@ export async function dispatch(p,name,args){
   };
   if(name==='mdy_preferences')return preferences(args);
   if(name==='mdy_workflow')return workflow(args.topic);
+  if(name==='mdy_api_catalog')return catalog.lookup(args);
   async function check(cfg,selected,deadline){
     const info=await readIdentity(cfg,selected,false,deadline);
     if(!info.verified)throw Error(info.message||'账号身份未核验');
@@ -88,8 +90,10 @@ export async function dispatch(p,name,args){
   }
   return result;
 }
-export async function serve(id){
+export async function serve(id,{catalog=apiCatalog}={}){
   const p=id==='workspace'?null:profile(id);
+  let catalogTimer;
+  try{
   for await(const line of readline.createInterface({input:process.stdin})){
     let q;try{
       q=JSON.parse(line);if(q.id===undefined)continue;
@@ -98,10 +102,15 @@ export async function serve(id){
       else if(q.method==='tools/list')result={tools};
       else if(q.method==='ping')result={};
       else if(q.method==='tools/call'){
-        try{const data=await dispatch(p,q.params.name,q.params.arguments||{});result={content:[{type:'text',text:JSON.stringify(data)}]};}
+        if(q.params.name==='mdy_api_catalog'&&!catalogTimer){
+          catalogTimer=setInterval(()=>void catalog.refresh(),catalogPeriod);
+          catalogTimer.unref();
+        }
+        try{const data=await dispatch(p,q.params.name,q.params.arguments||{},catalog);result={content:[{type:'text',text:JSON.stringify(data)}]};}
         catch(e){result={isError:true,content:[{type:'text',text:e.code==='ENOENT'?'账号窗口未连接':e.message}]};}
       }else throw Error('未知接口');
       console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result}));
     }catch(e){if(q?.id!==undefined)console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,error:{code:-32601,message:e.message}}));}
   }
+  }finally{clearInterval(catalogTimer);}
 }

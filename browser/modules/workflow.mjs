@@ -34,9 +34,14 @@ const browser=[
   '网页下载无需 MCP。通过 mdy_site 的 site.permissions 核对具体权限，未收到结果时按原 jobId 调用 mdy_receipt，不重发。',
   '用户主动要求修改个人偏好时，先展示全文并说明仅保存到本机、不上传，取得本轮数字确认后再保存。'
 ];
-export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser']}})};
+const api=[
+  '用 mdy_api_catalog 查询自动更新的官方 OpenAPI 接口目录；可按 method、path 或 query 过滤，refresh=true 请求刷新。status=stale 时只能参考上次成功的目录，结合 lastCheckedAt 判断时效。',
+  '目录只发现接口；discovered_only 不代表已接入、获得权限或允许执行。个人令牌归属未获服务端核验，MCP 不通过该令牌读取账号数据。现有 MCP 已接入的业务查询照常按登录账号校验后按需读取。',
+  '不固定 MCP 或 API 优先级。按操作能力、已核验账号、权限和依赖选路；可限量并行独立读取，不因目录更新启用新操作，不跨路重发写入。'
+];
+export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认、官方 API 目录与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser','api']}})};
 export function workflow(topic='overview'){
-  const topics={accounts,browser,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。'};
+  const topics={accounts,browser,api,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
+  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }
