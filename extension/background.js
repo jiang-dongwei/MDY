@@ -198,6 +198,7 @@ async function mcpIdentity(config,command){
   const record=step.op==='plan.restore'?(await request(tab,'/api/trash')).find(p=>p.id===id):await request(tab,'/api/plans/'+encodeURIComponent(id));
   if(!record)fail('TARGET_NOT_FOUND','找不到指令目标。');
   Object.assign(result,{id,revision:record.revision,review:record.review?.status??null});
+  if(step.op==='plan.batch')Object.assign(result,{planOwner:record.current?.planOwner??null,mustChangePassword:session.mustChangePassword===true});
  }
  return result;
 }

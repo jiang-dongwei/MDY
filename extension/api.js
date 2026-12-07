@@ -1,7 +1,7 @@
 import {planAccess,readRelations} from './plan-relations.js';
 import {workspaceReads,workspacePath} from './workspace.js';
 import {recordReads,recordWrites,runRecord} from './records.js';
-import {edgePermission,readPermission} from './permissions.js';
+import {edgePermission,permission,readPermission} from './permissions.js';
 import {inspectFlow,enforceFlow} from './flow-check.js';
 import {verifySaved} from './recovery.js';
 import {fail,assert,clone,edge,nativePlan,validatePlan,validDate,equivalent,operationId} from './core.js';
@@ -55,6 +55,15 @@ function setActualCompletion(plan, review, params) {
 }
 
 const batchEdgePreview = Symbol('batchEdgePreview');
+function planBatchPermission(session,before,target,id){
+ const basis='plan.batch.owner_import', reviewStatus=before.review?.status??null;
+ // Restrict the assertion to the owner's ordinary save route, not general edit access.
+ const owner=planAccess(session,before).owner;
+ const bound=target.id===id&&before.id===id&&Number.isInteger(target.version)&&target.version===before.revision;
+ const direct=owner&&bound&&['draft','modified','rejected'].includes(reviewStatus);
+ return {...permission(direct?'direct':'unknown',basis,direct?'当前账号是该版本计划的负责人；批量编辑只保存计划，不送审。最终由网站校验并回读。':'未能确认此账号和审核状态下可直存；请核对影响，不自动送审。'),
+  targetId:id,revision:before.revision,reviewStatus};
+}
 
 export class ApiAdapter{
  constructor(request,options={}){this.request=request;this.options=options;}
@@ -259,6 +268,7 @@ export class ApiAdapter{
   changes={...(changes||planDiff(before.current,current)),durationComparison:{beforeDays:previousDays,afterDays:projectedDays,deltaDays:previousDays===null?null:projectedDays-previousDays,scope:'基于连线估时的计划工期。实际日期及资源日历以项目回读为准。'}};
  }
  if(e.mode==='preview')return {data:{...(op==='plan.create'?{plannedTargetId:id}:{}),before:before?.current||null,after:['plan.delete','plan.archive'].includes(op)?null:current,revision:before?.revision,operation:op,rollback:'not_guaranteed',...(flowCheck?{flowCheck}:{}),changes:changes||planDiff(before?.current,current),
+  ...(op==='plan.batch'?{permission:planBatchPermission(session,before,t,id)}:{}),
   validation:{localStructure:'passed',website:{actor:session.actor,permission:'checked_by_read_only_preconditions_not_server_save',write:'not_attempted',reviewStatus:before?.review?.status??null,
    notice:op==='plan.create'?'只检查当前可见计划编号；最终是否允许创建由服务器决定。仅保存新图，不提交审核。':
     ['approved','submitted'].includes(before?.review?.status)&&!op.startsWith('review.')?'当前计划待审核或已审核。网站可能限制保存或改变审核状态；不会自动送审。登记完成日期仍要求固定稿及审核通过。':'本地校验通过不代表网站获准写入。'}}},serverVerified:false};

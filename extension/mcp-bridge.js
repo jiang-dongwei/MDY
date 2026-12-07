@@ -45,7 +45,7 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
   let restart=false;
   let generation=0;
 
-  async function dispatch(job, config) {
+  async function prepareJob(job, config) {
     const current = (await storage.get('mcpConnection')).mcpConnection;
     if (!equivalent(current,config)) fail('CONNECTION_CHANGED','连接设置已变化，未执行');
     const previous = job.kind === 'execute' ? await previews.get(job.previewJobId) : null;
@@ -54,7 +54,7 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
     const target = resolveTarget ? await resolveTarget(command,previous?.actor) :
       {tab:{id:config.tabId}, selection:'selected'};
     if (job.kind === 'status' || job.kind === 'login') {
-      return browserStatus(target, job.kind === 'login');
+      return {browserResult:await browserStatus(target, job.kind === 'login')};
     }
     if (!target.tab) fail(target.selection==='ambiguous'?'TARGET_AMBIGUOUS':'TARGET_CHANGED',target.selection==='ambiguous'
       ? '多个网页可能匹配。请切到目标计划站页或重新读取标签页。' : '找不到指定计划站页。请打开目标页面并重新读取。');
@@ -64,7 +64,17 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
       gate.previews.delete(job.previewJobId);
       fail('TARGET_CHANGED','已按账号和计划 ID 找到替代标签页 '+target.tab.id+'；请在该页重新读取、预览并取得确认。');
     }
-    return gate.handle(command&&job.kind!=='execute'?{...job,command:{...command,tabId:target.tab.id}}:job);
+    return {gateJob:command&&job.kind!=='execute'?{...job,command:{...command,tabId:target.tab.id}}:job};
+  }
+
+  async function dispatch(job, config) {
+    let next;
+    try {next=await prepareJob(job,config);
+    }catch(error){
+      if(job.kind==='execute')error.outcome='not_executed';
+      throw error;
+    }
+    return next.gateJob?gate.handle(next.gateJob):next.browserResult;
   }
 
   async function tick() {
@@ -118,7 +128,7 @@ export function startMcpBridge({run, identity, storage, resolveTarget, browserSt
         let result;
         try { result = await dispatch(job, config); }
         catch (error) { result = {status:'failed', code:error.code, message:error.message,
-          ...(job.kind==='execute'?{outcome: ['PREVIEW_EXPIRED','TARGET_CHANGED','TARGET_AMBIGUOUS','CONNECTION_CHANGED','BROWSER_PERMISSION_DENIED'].includes(error.code)?'not_executed':'unconfirmed'}:{})}; }
+          ...(job.kind==='execute'?{outcome:error.outcome==='not_executed'?'not_executed':'unconfirmed'}:{})}; }
         pendingReceipt = {id:job.id, kind:job.kind, result, config};
         await postReceipt(pendingReceipt);
       }

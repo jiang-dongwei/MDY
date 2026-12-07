@@ -2,7 +2,16 @@ import {randomUUID} from 'node:crypto';
 import {call,observeReceipt} from './common.mjs';
 export function direct(preview) {
   const step=preview?.command?.steps?.[0], data=preview?.result?.steps?.[0]?.data;
-  if(preview?.result?.status!=='success'||preview.command?.steps?.length!==1)return false;
+  if(preview?.result?.status!=='success'||preview.command?.steps?.length!==1||!step)return false;
+  if(step.op==='plan.batch'){
+    const proof=data?.permission, target=step.target, website=data?.validation?.website;
+    return proof?.decision==='direct'&&proof.basis==='plan.batch.owner_import'&&proof.writeAttempted===false&&
+      typeof target?.id==='string'&&target.id.length>0&&proof.targetId===target.id&&Number.isInteger(target.version)&&
+      proof.revision===target.version&&data.revision===target.version&&data.operation===step.op&&
+      data.validation?.localStructure==='passed'&&data.flowCheck?.canSubmit===true&&website?.write==='not_attempted'&&
+      Boolean(website.actor)&&website.actor===data.before?.planOwner&&proof.reviewStatus===website.reviewStatus&&
+      ['draft','modified','rejected'].includes(proof.reviewStatus);
+  }
   if(data?.permission)return data.permission.decision==='direct';
   if(step.op==='records.linkNode')return data?.expectedStatus==='已保存' && step.params?.before?.nodeSelectionNeedsReview===false;
   return step.op==='records.submit'&&step.params?.direct===true&&data?.expectedStatus==='approved';
