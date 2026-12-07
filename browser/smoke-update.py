@@ -409,6 +409,9 @@ try:
             assert {'mdy_batch','mdy_receipt','mdy_feedback'}.issubset(old_tools)
             assert 'site.permissions' in old_tools['mdy_site']['inputSchema']['properties']['op']['enum']
         assert b'mdy-workspace' in codex_before
+    if version == '0.9.13':
+        assert {'records.requestPage','records.boardPage','records.projectCodex','records.commissionSummary'}.issubset(
+            new_tools['mdy_records']['inputSchema']['properties']['op']['enum'])
     assert (root / "previous").read_text().strip() == old
     assert read(profile / "profile.json") == profile_before
     assert read(root / "update-proof.json")["visible"] is False
@@ -439,7 +442,17 @@ if args.previous_installer:
     test_login=login_fixture.replace("let username='wrong-fixture';", "let username='';").replace(
         "if(url.pathname.startsWith('/api/'))return Response.json", """if(url.pathname==='/api/session'&&!username)return Response.json({}, {status:401});
       if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/records/list-summary')return Response.json({}, {status:503});
-      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/records/project-todos')return Response.json({rows:[{projectId:'fixture'}]});
+      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/records/tasks'){
+        if(req.method!=='GET'||url.searchParams.get('page')!=='2'||url.searchParams.get('size')!=='1'||url.searchParams.get('columnSort')!=='2:desc'||
+           url.searchParams.get('columns')!==JSON.stringify({2:['A','B'],5:['']}))return new Response('wrong grid query',{status:400});
+        return Response.json({items:[{id:'fixture-task'}],page:2,pageSize:1,total:9,facets:{2:['A','B','C']},sums:{minutes:123}});
+      }
+      if(url.hostname==='plan.fpgabbs.cn'&&url.pathname==='/api/records/project-todos'){
+        if(!url.search)return Response.json({rows:[{projectId:'fixture'}]});
+        if(req.method!=='GET'||url.searchParams.get('projectNumber')!=='FIXTURE-PROJECT'||url.searchParams.get('pendingOnly')!=='1'||
+           url.searchParams.get('columns')!==JSON.stringify({2:['QA handler'],3:['QA role']}))return new Response('wrong todos query',{status:400});
+        return Response.json({items:[{projectId:'fixture'}],total:7,pending:2,page:1,pageSize:100,handlerSummary:[{handler:'QA handler',total:2}]});
+      }
       if(url.pathname.startsWith('/api/'))return Response.json""")
     assert source.count('  win=new BrowserWindow(')==1 and source.count('await evaluate();')==1
     candidate_main.write_text(source.replace('  win=new BrowserWindow(',test_login+'  win=new BrowserWindow(')
@@ -471,6 +484,21 @@ if args.previous_installer:
                 assert steps[0]['data']['rows'][0]['projectId']=='fixture' and steps[2]['data']['username']=='offline-qa-b', result
                 assert steps[0]['serverVerified'] and steps[2]['serverVerified'], result
                 print('Stable installed MCP returned the original read-batch receipt and isolated the injected read failure.',flush=True)
+                if version == '0.9.13':
+                    ticket=request_tool('mdy_read_batch',{'accountId':account,'items':[
+                        {'op':'records.taskPage','params':{'page':2,'size':1,'columns':{'2':['A','B'],'5':['']},'columnSort':'2:desc'}},
+                        {'op':'records.projectTodos','params':{'page':1,'projectNumber':'FIXTURE-PROJECT','pendingOnly':True,
+                                                            'columns':{'2':['QA handler'],'3':['QA role']}}}]},210)
+                    for seq in range(211,241):
+                        result=request_tool('mdy_receipt',{'accountId':account,'jobId':ticket['jobId']},seq)
+                        if result['status']=='completed': break
+                        time.sleep(0.1)
+                    assert result['id']==ticket['jobId'] and result['status']=='completed',result
+                    assert result['result']['status']=='success',result
+                    tasks,todos=(step['data'] for step in result['result']['steps'])
+                    assert tasks=={'items':[{'id':'fixture-task'}],'page':2,'pageSize':1,'total':9,'facets':{'2':['A','B','C']},'sums':{'minutes':123}},tasks
+                    assert todos['items'][0]['projectId']=='fixture' and todos['total']==7 and todos['pending']==2,todos
+                    print('Installed MCP preserved server grid page, total, facets, sums, and separate project pending statistics.',flush=True)
                 # Cover at least one interval of the retired 15-second reporter without sending any live traffic.
                 time.sleep(16)
         finally:
@@ -501,5 +529,7 @@ if not args.no_screenshots:
 (evidence / "后台更新回执.json").write_text(json.dumps({"原版本（测试样本）": old, "已安装": version, "回滚后": old,
     "更新来源": "隔离夹具：正式备用地址路径、模拟 API 403、本地组件校验；未测试线上传播", "MCP": "原连接收到工具列表变化；批读可发现；旧反馈调用被拒；回滚仅检查旧工具集合，未启动旧浏览器",
     "旧反馈待发数据": "保留原字节；候选两次启动无读取和发送" if args.previous_installer else "保留原字节",
+    "工作台筛选": "隔离合成站点：真实安装的 MCP 发送组合筛选及排序，保留分页、total、facets、sums 与待办统计" if args.previous_installer and version=='0.9.13' else "未验证",
+    "默认上传提醒": "初始化与指南无提醒；保留个人偏好与原数字确认" if args.previous_installer and version=='0.9.13' else "未验证",
     "窗口隐藏": True, "账号保留": True, "组件包SHA256": sha, "更新面板": read(root / "update-proof.json")}, ensure_ascii=False, indent=2), encoding="utf-8")
 print("Rollback and profile persistence verified.", flush=True)
