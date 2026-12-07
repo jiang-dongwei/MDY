@@ -1,0 +1,68 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {read,save} from '../common.mjs';
+import {open,seal} from './vault.mjs';
+
+export const apiAccessPage='https://plan.fpgabbs.cn/api-access.html';
+const probeURL=new URL('/api/v1/tasks?page=1&size=1',apiAccessPage).href;
+const validToken=token=>typeof token==='string'&&token.length<=4096&&/^[A-Za-z0-9._~+/-]+=*$/.test(token);
+const checks=new Set(['available','unauthorized','forbidden','unavailable']);
+
+async function probe(request,token){
+  try{
+    // Never reuse the website session or forward the bearer across a redirect.
+    const response=await request(probeURL,{method:'GET',credentials:'omit',redirect:'error',cache:'no-store',
+      signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
+    void response.body?.cancel().catch(()=>{});
+    if(response.status===401)return 'unauthorized';
+    if(response.status===403)return 'forbidden';
+    if(response.status===200&&/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')||''))return 'available';
+  }catch{/* Do not forward exceptions, headers or website content to IPC or logs. */}
+  return 'unavailable';
+}
+
+export function officialAPI({request=globalThis.fetch,protect=seal,unprotect=open}={}){
+  // Separate from terminal private storage: no MCP or website route can read this file.
+  const file=account=>path.join(account.dir,'official-api.json');
+  function load(account){
+    try{
+      const record=read(file(account));
+      if(typeof record.protected!=='string'||!record.protected||!checks.has(record.check))return {check:'locked'};
+      return record;
+    }catch(error){return error.code==='ENOENT'?null:{check:'locked'};}
+  }
+  function info(account){
+    const record=load(account);
+    return {configured:!!record,check:record?.check||'unconfigured'};
+  }
+  function result(account,outcome){return {outcome,...info(account)};}
+  const pending=new Set();
+  async function verify(account,input,retest){
+    const key=file(account);
+    if(pending.has(key))return result(account,'busy');
+    const before=load(account);
+    let token=input;
+    if(retest){
+      if(!before)return result(account,'unconfigured');
+      try{if(!before.protected)throw Error();token=unprotect(before.protected);if(!validToken(token))throw Error();}
+      catch{return {...result(account,'locked'),check:'locked'};}
+    }
+    if(!validToken(token))return result(account,'invalid');
+    pending.add(key);
+    try{
+      const check=await probe(request,token);
+      if(!retest&&check!=='available')return result(account,check);
+      // If another account window saved or removed a credential during the probe, leave it alone.
+      if(JSON.stringify(load(account))!==JSON.stringify(before))return result(account,'changed');
+      try{save(key,{protected:retest?before.protected:protect(token),check});}
+      catch{return result(account,'storage');}
+      return result(account,retest?check:'saved');
+    }finally{pending.delete(key);}
+  }
+  return {info,save:(account,token)=>verify(account,typeof token==='string'?token.trim():null,false),
+    test:account=>verify(account,null,true),remove(account){
+      if(pending.has(file(account)))return result(account,'busy');
+      try{fs.rmSync(file(account),{force:true});}catch{return result(account,'storage');}
+      return result(account,'removed');
+    }};
+}

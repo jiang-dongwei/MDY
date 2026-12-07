@@ -91,6 +91,18 @@ output:empty, .session-result:empty { display: none; }
 .account-list { display: grid; gap: 3px; }
 .scope-session { display: flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
 .scope-session .scope-state { overflow-wrap: anywhere; }
+.official-api { margin: -3px 0 7px; border-bottom: 1px solid var(--line); }
+.official-api summary { display: flex; align-items: center; gap: 7px; padding: 5px 7px 6px; color: var(--muted); border-radius: 6px; cursor: pointer; font-size: 12px; list-style: none; }
+.official-api summary::-webkit-details-marker { display: none; }
+.official-api summary:hover { background: var(--hover); }
+.official-api-state { margin-left: auto; color: var(--accent); text-align: right; }
+.official-api-arrow { font-size: 15px; line-height: 1; }
+.official-api[open] .official-api-arrow { transform: rotate(90deg); }
+.official-api-content { display: grid; gap: 7px; padding: 2px 7px 9px; }
+.official-api-content p { font-size: 11px; }
+.official-api-notice:empty { display: none; }
+.official-api-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.official-api-actions button { padding: 5px 7px; font-size: 12px; }
 .account-row, .scope-row { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .identity { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .account-row + .account-row { border-top: 1px solid var(--line); }

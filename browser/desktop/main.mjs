@@ -14,6 +14,7 @@ import {themeSamples,appearanceChoices,shellTheme,changeAppearance} from './them
 import {profileIdentity} from './identity.mjs';
 import {readIdentity} from '../common.mjs';
 import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
+import {apiAccessPage,officialAPI} from './official-api.mjs';
 import {attachTerminal} from './host.mjs';
 import {attachDownloads} from './downloads.mjs';
 import {shellStatePublisher} from './shell-state.mjs';
@@ -55,6 +56,8 @@ app.setAppUserModelId('MDY.PlanBrowser');app.setName('MDY 计划站');Menu.setAp
 let identity;
 let win,terminal,relay,active,release,checkError='',lastCheck='',checking,drawer=false,didQuit=false;
 let repositoryTab;
+let apiAccessWindow;
+const official=officialAPI();
 let webDownloads;
 const shellState=shellStatePublisher();
 const captionHeight=30;
@@ -72,6 +75,22 @@ const views=new Map(), timers=[], recentTabs=new Set();
 const panels=new Set(['connect','accounts','preferences','guide','updates','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
+function openApiAccess(){
+  if(apiAccessWindow&&!apiAccessWindow.isDestroyed()){apiAccessWindow.focus();return;}
+  // Share only this account's website partition, not the desktop bridge or MCP tab list.
+  const child=new BrowserWindow({parent:win,title:'计划站 API 接入 · '+p.name,width:850,height:660,show:false,
+    webPreferences:{partition:'persist:plan',sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+  apiAccessWindow=child;
+  child.on('closed',()=>{apiAccessWindow=null;});
+  child.on('page-title-updated',event=>event.preventDefault());
+  const wc=child.webContents;
+  for(const name of ['will-frame-navigate','will-redirect'])wc.on(name,(event,target)=>{
+    if(!siteURL(event.url??target?.url??target))event.preventDefault();
+  });
+  wc.setWindowOpenHandler(()=>({action:'deny'}));
+  child.once('ready-to-show',()=>{if(!qa)child.show();});
+  return child.loadURL(apiAccessPage).catch(()=>{if(!child.isDestroyed())child.close();throw Error('无法打开官方 API 页面');});
+}
 function model(){return {theme:shellTheme(readAppearance()),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
@@ -300,6 +319,14 @@ async function actions(op,value){
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':return connectionIds();
+    case 'officialApiInfo':return official.info(profile(value));
+    case 'officialApiSave':return official.save(profile(value?.id),value?.token);
+    case 'officialApiTest':return official.test(profile(value));
+    case 'officialApiRemove':return official.remove(profile(value));
+    case 'officialApiOpen':{
+      if(value!==p.id)throw Error('请在对应账号窗口打开官方 API 页面');
+      return openApiAccess();
+    }
     case 'connectSession':case 'connectLogin':{
       if(!connectionIds().includes(value))throw Error('该账号未获本机连接授权');
       const a=profile(value),login=op==='connectLogin';
@@ -428,7 +455,13 @@ async function boot(){
     for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
   });
   terminal=await attachTerminal(p,{url:cfg.url,token:cfg.bridgeToken,bridgeId:cfg.bridgeId,enabled:true},views,()=>active,select,create,identity);
-  ipcMain.handle('desk:action',(event,op,val)=>{if(![win.webContents,panel.webContents].includes(event.sender)||event.senderFrame!==event.sender.mainFrame||![localPage,localPage+'?panel=1'].includes(event.senderFrame.url))throw Error('未知面板');return actions(op,val);});
+  ipcMain.handle('desk:action',(event,op,val)=>{
+    const panelSender=event.sender===panel.webContents&&event.senderFrame?.url===localPage+'?panel=1';
+    const chromeSender=event.sender===win.webContents&&event.senderFrame?.url===localPage;
+    if(!(panelSender||chromeSender)||event.senderFrame!==event.sender.mainFrame)throw Error('未知面板');
+    if(typeof op==='string'&&op.startsWith('officialApi')&&!(panelSender&&drawer&&panelKey==='connect'))throw Error('请先打开连接面板');
+    return actions(op,val);
+  });
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
   const tabsFile=path.join(p.dir,'restart-tabs.json');
   let restoreGuide=false;
