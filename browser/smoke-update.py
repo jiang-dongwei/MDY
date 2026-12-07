@@ -260,7 +260,16 @@ probe = r"""
     await panel.webContents.executeJavaScript('(()=>{const t=document.querySelector("textarea");t.value="fixture-only";t.dispatchEvent(new Event("input"));})()');
     hidePanel();openPanel('preferences',false);await panel.webContents.executeJavaScript('show("preferences")');
     if(!await panel.webContents.executeJavaScript('document.querySelector("textarea").value==="fixture-only"'))throw Error('偏好草稿丢失');
-    await actions('upgrade',release.version);
+    hidePanel();
+    await win.webContents.executeJavaScript('document.querySelector("#updateKey").click()');
+    await panel.webContents.executeJavaScript(`(async()=>{
+      for(let i=0;i<40;i++){
+        const button=document.querySelector('#body button.primary');
+        if(button?.textContent==='立即重启'){button.click();return;}
+        await new Promise(ok=>setTimeout(ok,50));
+      }
+      throw Error('Sidebar update button did not appear');
+    })()`);
     }
 """
 candidate_probe = r"""
@@ -272,6 +281,10 @@ candidate_probe = r"""
       return {width:rail.getBoundingClientRect().width,controls:[...rail.querySelectorAll('button')].map(b=>b.dataset.op)};
     })()`);
     if(chrome.width!==52||chrome.controls.join()!=='connect,accounts,preferences,copyDom,guide,updates,settings,github')throw Error('Unexpected rail controls');
+    if(newerThanLegacyAppearance){
+      if(model().theme.id!=='coral'||model().theme.mode!=='light')throw Error('Legacy palette did not migrate to daytime');
+      if(read(themePath).theme!=='coral')throw Error('Legacy palette changed on disk');
+    }
     const retiredOps=[['feedback',{action:'status'}],['feedbackToggle',true],['panel','feedback']];
     if(newerThanLocalPreferences)retiredOps.push(['prefsRetry',null],['prefsToken','fixture-only']);
     for(const [op,val] of retiredOps){
@@ -353,7 +366,10 @@ replacements = [
 ]
 if args.previous_installer:
     replacements.extend([
-        ("String(process.pid),'--restart'", "String(process.pid)"),
+        # The real installer requires --restart to acknowledge --handoff. This
+        # fixture defers relaunch until the candidate's offline hooks are in place.
+        ("String(process.pid),'--restart','--handoff',token", "String(process.pid)"),
+        ("child.once('spawn',resolve);child.once('error',reject);", "child.once('spawn',()=>{fs.writeFileSync(accepted,'');resolve();});child.once('error',reject);"),
         ('boot().catch(e=>', offline_guard+'\nboot().catch(e=>'),
     ])
 for before, after in replacements:
@@ -468,7 +484,8 @@ if args.previous_installer:
     assert source.count('  win=new BrowserWindow(')==1 and source.count('await evaluate();')==1
     candidate_main.write_text(source.replace('  win=new BrowserWindow(',test_login+'  win=new BrowserWindow(')
         .replace('boot().catch(e=>',offline_guard+'\nboot().catch(e=>').replace('await evaluate();','await evaluate();'+
-            '\n    const newerThanLocalPreferences='+json.dumps(local_preferences)+';\n'+candidate_probe),encoding='utf-8')
+            '\n    const newerThanLocalPreferences='+json.dumps(local_preferences)+';\n'+
+            '    const newerThanLegacyAppearance='+json.dumps(tuple(map(int,version.split('.')))>=(0,9,16))+';\n'+candidate_probe),encoding='utf-8')
     proof=root/'candidate-smoke.json'
     for stage in [1,2]:
         (profile/'qa-close').unlink(missing_ok=True)

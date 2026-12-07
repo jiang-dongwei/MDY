@@ -1,4 +1,4 @@
-import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell} from 'electron';
+import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell,nativeTheme,systemPreferences} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -10,7 +10,7 @@ import {VERSION as terminalVersion} from '../../extension/core.js';
 import {guidePhrases} from './guide-phrases.mjs';
 import {assembleExport} from '../../extension/html-export.js';
 import {address,highlights} from './navigation.mjs';
-import {themes} from './themes.mjs';
+import {themeSamples,appearanceChoices,shellTheme,changeAppearance} from './themes.mjs';
 import {profileIdentity} from './identity.mjs';
 import {readIdentity} from '../common.mjs';
 import {storedLogin,loginInfo,saveLogin} from './accounts.mjs';
@@ -32,7 +32,7 @@ let hidden=process.argv.includes('--background');
 let owner=Number(process.argv.find(a=>a.startsWith('--owner='))?.slice(8));
 let staged=null,prompting=false,panel=null,panelKey='',panelHeight=178,restarting=false;
 const themePath=path.join(home,'appearance.json');
-function selectedTheme(){try{return themes.find(t=>t.id===read(themePath).theme)||themes[0];}catch{return themes[0];}}
+function readAppearance(){try{return appearanceChoices(read(themePath));}catch{return appearanceChoices();}}
 const logs=path.join(p.dir,'activity.json');
 function log(text){const rows=fs.existsSync(logs)?read(logs):[];save(logs,[...rows.slice(-79),{time:new Date().toISOString(),text}]);}
 function alive(pid){try{if(!Number.isInteger(pid)||pid<1)return false;process.kill(pid,0);return true;}catch{return false;}}
@@ -62,20 +62,25 @@ const toolbarHeight=82;
 const contentTop=captionHeight+toolbarHeight;
 let frameTheme;
 function captionOverlay(theme){
+  // Read the system accessibility setting without changing Chromium's theme for web tabs.
+  if(process.platform==='win32'&&nativeTheme.inForcedColorsMode){
+    return {height:captionHeight,color:systemPreferences.getColor('window'),symbolColor:systemPreferences.getColor('window-text')};
+  }
   return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
 }
 const views=new Map(), timers=[], recentTabs=new Set();
 const panels=new Set(['connect','accounts','preferences','guide','updates','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
-function model(){return {theme:selectedTheme(),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
+function model(){return {theme:shellTheme(readAppearance()),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:p.name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:a.name,slot:a.slot})),
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
-  if(frameTheme!==state.theme.id){
-    win.setTitleBarOverlay(captionOverlay(state.theme));
-    win.setBackgroundColor(state.theme.tint);
-    frameTheme=state.theme.id;
+  const overlay=captionOverlay(state.theme),signature=JSON.stringify(overlay);
+  if(frameTheme!==signature){
+    win.setTitleBarOverlay(overlay);
+    win.setBackgroundColor(overlay.color);
+    frameTheme=signature;
   }
   shellState.send(state,[win.webContents,panel?.webContents]);}
 function positionPanel(){
@@ -329,8 +334,8 @@ async function actions(op,value){
       if(tab===active)select([...recentTabs].at(-1));
       views.delete(tab);v.webContents.close();broadcast();return;}
     case 'dismissNotice':if(staged)save(path.join(home,'last-update-notice.json'),{version:staged.version,next:Date.now()+10*60000});hidePanel();return;
-    case 'theme':if(!themes.some(t=>t.id===value))throw Error('配色无效');save(themePath,{theme:value});broadcast();return;
-    case 'preferences': return {themes,theme:selectedTheme().id,hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
+    case 'theme':case 'mode':save(themePath,changeAppearance(readAppearance(),op,value));broadcast();return;
+    case 'preferences': return {themes:themeSamples,...readAppearance(),hideSidebar:(await terminal.local.get('hideSidebar')).hideSidebar||false};
     case 'hideSidebar': await terminal.local.set({hideSidebar:value===true});await Promise.all([...views.keys()].map(id=>syncSidebar(id).catch(()=>{})));return;
     case 'upgrade': {
       if(restarting)throw Error('正在准备重启，请稍候');
@@ -384,8 +389,10 @@ async function boot(){
   await new Promise((ok,fail)=>{relay.once('error',fail);relay.listen(0,'127.0.0.1',ok);});
   cfg.url='http://127.0.0.1:'+relay.address().port;save(file,cfg);
   session.fromPartition('persist:plan').setPermissionRequestHandler((_wc,_perm,cb)=>cb(false));
-  const initialTheme=selectedTheme();
-  win=new BrowserWindow({width:1380,height:880,minWidth:740,minHeight:580,title:'MDY 计划站 · '+p.name,show:false,backgroundColor:initialTheme.tint,titleBarStyle:'hidden',titleBarOverlay:captionOverlay(initialTheme),icon:path.join(dir,'plan.ico'),webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  const overlay=captionOverlay(shellTheme(readAppearance()));
+  frameTheme=JSON.stringify(overlay);
+  win=new BrowserWindow({width:1380,height:880,minWidth:740,minHeight:580,title:'MDY 计划站 · '+p.name,show:false,backgroundColor:overlay.color,titleBarStyle:'hidden',titleBarOverlay:overlay,icon:path.join(dir,'plan.ico'),webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  nativeTheme.on('updated',broadcast);
   win.setAppDetails({appId:'MDY.PlanBrowser',appIconPath:path.join(dir,'plan.ico'),appIconIndex:0,
     relaunchCommand:'"'+path.join(home,'MDYPlan.exe')+'"',relaunchDisplayName:'MDY 计划站'});
   panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
@@ -454,5 +461,5 @@ async function boot(){
     const evaluate=async()=>{const result=await win.webContents.executeJavaScript('({width:document.getElementById("rail").getBoundingClientRect().width,address:!!document.getElementById("address"),tabs:!!document.getElementById("tabs"),controls:[...document.querySelectorAll("[data-op]")].map(b=>b.dataset.op)})');save(qaFile,{...result,pid:process.pid,version:settings.version,visible:win.isVisible(),embedded:views.size,native:true});};await evaluate();
     timers.push(setInterval(()=>{if(fs.existsSync(path.join(p.dir,'qa-close')))app.quit();},250));}
 }
-app.on('will-quit',()=>{if(didQuit)return;didQuit=true;fs.unwatchFile(themePath,broadcast);if(life(p)?.pid===process.pid)fs.rmSync(path.join(p.dir,'window.json'),{force:true});timers.forEach(clearInterval);relay?.close();const lock=path.join(p.dir,'session.lock');if(fs.existsSync(lock)&&fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock);});
+app.on('will-quit',()=>{if(didQuit)return;didQuit=true;fs.unwatchFile(themePath,broadcast);nativeTheme.off('updated',broadcast);if(life(p)?.pid===process.pid)fs.rmSync(path.join(p.dir,'window.json'),{force:true});timers.forEach(clearInterval);relay?.close();const lock=path.join(p.dir,'session.lock');if(fs.existsSync(lock)&&fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock);});
 boot().catch(e=>{save(path.join(p.dir,'last-error.json'),{error:e.message});app.exit(1);});

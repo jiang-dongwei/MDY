@@ -8,8 +8,10 @@ function draw(s){
     button.setAttribute('aria-expanded',String(s.openPanel===button.dataset.op));
   }
   if(s.theme){
+    root.dataset.mode=s.theme.mode;
     root.style.setProperty('--accent',s.theme.accent);root.style.setProperty('--tint',s.theme.tint);
     for(const chip of document.querySelectorAll('[data-theme]'))chip.setAttribute('aria-pressed',String(chip.dataset.theme===s.theme.id));
+    for(const button of document.querySelectorAll('[data-mode-choice]'))button.setAttribute('aria-pressed',String(button.dataset.modeChoice===s.theme.mode));
   }
   const tab=s.tabs.find(t=>t.id===s.active);
   if(lastActive!==s.active||!editingAddress)$('address').value=tab?.url==='about:blank'?'':tab?.url||'';

@@ -3,6 +3,7 @@
   color-scheme: light;
   --accent: #185b45;
   --tint: #e8f2ec;
+  --on-accent: white;
   --ink: color-mix(in srgb, var(--accent) 68%, black);
   --muted: color-mix(in srgb, var(--accent) 76%, #414141);
   --surface: color-mix(in srgb, var(--tint) 23%, white);
@@ -14,16 +15,29 @@
   --strong: color-mix(in srgb, var(--accent) 83%, black);
   accent-color: var(--accent);
 }
+:root[data-mode=dark] {
+  color-scheme: dark;
+  --on-accent: #16181d;
+  --ink: #f1f2f4;
+  --muted: #bfc4cd;
+  --surface: #20232a;
+  --field: #292d35;
+  --line: #4b5260;
+  --edge: #828c9b;
+  --hover: color-mix(in srgb, var(--accent) 15%, var(--tint));
+  --pressed: color-mix(in srgb, var(--accent) 22%, var(--tint));
+  --strong: color-mix(in srgb, var(--accent) 80%, white);
+}
 body { margin: 0; color: var(--ink); background: var(--surface); font: 14px "Microsoft YaHei UI", "Segoe UI", sans-serif; }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: transparent; border-radius: 6px; }
 button:disabled { opacity: .48; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-::selection { background: var(--accent); color: white; }
+::selection { background: var(--accent); color: var(--on-accent); }
 [hidden] { display: none !important; }
 
 #caption { height: var(--caption-height,30px); background: var(--tint); display: flex; align-items: center; gap: 7px; padding: 0 148px 0 11px; font-size: 12px; app-region: drag; user-select: none; }
-.brand { background: var(--accent); color: white; font: bold 12px/17px "Segoe UI", sans-serif; text-align: center; width: 17px; border-radius: 5px; }
+.brand { background: var(--accent); color: var(--on-accent); font: bold 12px/17px "Segoe UI", sans-serif; text-align: center; width: 17px; border-radius: 5px; }
 #chrome { height: var(--toolbar-height,82px); background: linear-gradient(var(--tint), var(--field)); border-bottom: 1px solid var(--line); padding: 4px 10px 5px; }
 nav, form, #tabs, .tab { display: flex; align-items: center; }
 nav { height: 35px; gap: 5px; }
@@ -62,7 +76,7 @@ main input:not([type=checkbox]), textarea { min-width: 0; padding: 8px; border: 
 ::placeholder { color: var(--muted); }
 input[type=checkbox] { appearance: none; display: inline-grid; place-content: center; flex: 0 0 14px; width: 14px; height: 14px; margin: 0; background: var(--surface); border: 1px solid var(--edge); border-radius: 3px; }
 input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
-input[type=checkbox]:checked::after { content: ""; width: 6px; height: 3px; border: solid white; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+input[type=checkbox]:checked::after { content: ""; width: 6px; height: 3px; border: solid var(--on-accent); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 input[type=checkbox]:focus-visible { outline-offset: 2px; }
 @media (forced-colors: active) { input[type=checkbox] { appearance: auto; } input[type=checkbox]::after { display: none; } }
 main input[readonly] { background: var(--tint); }
@@ -83,16 +97,22 @@ output:empty, .session-result:empty { display: none; }
 .account-row button { padding: 4px 6px; font-size: 12px; }
 .unverified-account { display: block; color: var(--strong); font-size: 11px; font-weight: 400; white-space: normal; }
 
+.appearance-label { margin: 0; font-size: 13px; font-weight: 600; }
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; }
+.mode-switch button { text-align: center; font-weight: 600; min-height: 36px; }
+.mode-switch button[aria-pressed=true] { border-color: var(--accent); background: var(--pressed); color: var(--strong); }
+.mode-switch button[aria-pressed=true]::after { content: " ✓" / ""; }
 .theme-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; }
 .theme-grid button { display: grid; gap: 4px; justify-items: center; padding: 4px 2px; background: var(--surface); font-size: 11px; border: 1px solid transparent; }
 .theme-grid button[aria-pressed=true] { border-color: var(--accent); background: var(--tint); }
-.theme-swatch { width: 33px; height: 19px; border-radius: 4px; border: 1px solid color-mix(in srgb,var(--sample) 40%,white); background: linear-gradient(to right,var(--sample) 0 25%,transparent 25%),linear-gradient(var(--paper) 0 40%,white 40%); }
+.theme-swatch { width: 33px; height: 19px; border-radius: 4px; border: 1px solid color-mix(in srgb,var(--sample) 40%,var(--surface)); background: linear-gradient(to right,var(--sample) 0 25%,transparent 25%),linear-gradient(var(--paper) 0 40%,var(--surface) 40%); }
+:root[data-mode=dark] .theme-swatch { --sample: var(--sample-dark); --paper: var(--paper-dark); }
 
 :is(#chrome,#rail,#drawer) button:enabled:hover { background: var(--hover); }
 :is(#chrome,#rail,#drawer) button:enabled:active { background: var(--pressed); }
-#drawer button.primary { background: var(--accent); color: white; border-color: transparent; font-weight: 600; }
+#drawer button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 #drawer button.primary:enabled:hover, #drawer button.primary:enabled:active { background: var(--strong); }
-#drawer button.primary:focus-visible { outline-color: white; outline-offset: -4px; }
+#drawer button.primary:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }
 
 #copyStatus { margin: 0 0 0 8px; color: var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -112,3 +132,15 @@ output:empty, .session-result:empty { display: none; }
 .download-row progress { width: 100%; height: 10px; }
 .download-row button { justify-self: start; padding: 4px 8px; }
 .download-path { unicode-bidi: plaintext; user-select: text; }
+
+@media (forced-colors: active) {
+  #chrome { background: Canvas; }
+  #drawer, #address, main input:not([type=checkbox]), textarea { border-color: CanvasText; }
+  .tab.active, #rail [aria-expanded=true], #downloadsKey[aria-expanded=true],
+  :is(.mode-switch,.theme-grid,.guide-topics) button[aria-pressed=true] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .theme-grid button[aria-pressed=true] { text-decoration: underline; }
+  .theme-swatch, .has-update::after, #downloadsKey.download-active::after { forced-color-adjust: none; }
+  .has-update::after, #downloadsKey.download-active::after { background: Highlight; }
+  :is(#chrome,#rail,#drawer) button:focus-visible, #drawer button.primary:focus-visible,
+  :focus-visible { outline: 2px dashed Highlight; outline-offset: -3px; }
+}
