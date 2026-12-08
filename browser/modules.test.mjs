@@ -172,6 +172,32 @@ test('a later batch still reserves the same task and account until the original 
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('a new batch checks the exact old job once and releases only a verified final receipt',async()=>{
+ for(const state of ['late_success','not_dispatched','queued','unknown','wrong_job','wrong_request','missing']){
+  const dir=mkdtempSync(join(tmpdir(),'mdy-late-receipt-'));
+  try{
+   const ledger=reservations(dir),reads=[],writes=[];
+   const old={id:'old-job',kind:'execute',status:'completed',result:{requestId:'old-request',status:'success',steps:[{status:'success',serverVerified:true}]}};
+   if(state==='not_dispatched')old.result={outcome:'not_executed'};
+   if(state==='queued')old.status='queued';
+   if(state==='unknown')old.result={requestId:'old-request',outcome:'unconfirmed'};
+   if(state==='wrong_job')old.id='different-job';
+   if(state==='wrong_request')old.result.requestId='different-request';
+   ledger.reserve({accountId:'a',jobId:'old-job',requestId:'old-request',keys:['project:first']});
+   const reports=await multi({items:[item('a','second'),item('a','third')],approval:'1'},id=>id,{
+    ledger,load:async(_cfg,id)=>preview(id,id),
+    readReceipt:async(cfg,op,args)=>{reads.push([cfg,op,args]);if(state==='missing')throw Error('unavailable');return old;},
+    execute:async(_cfg,p)=>{writes.push(p.previewJobId);return {status:'success'};}
+   });
+   const settled=['late_success','not_dispatched'].includes(state);
+   assert.deepEqual(reads,[['a','xutu_result',{jobId:'old-job'}]],state);
+   assert.deepEqual(writes,settled?['second','third']:[],state);
+   assert.deepEqual(reports.results.map(row=>row.status),settled?['success','success']:['blocked','blocked'],state);
+   assert.equal(Boolean(ledger.find('a','old-job')),!settled,state);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+ }
+});
+
 test('single installer release keeps the small automatic update scoped to the official source tag',()=>{
   const version='0.9.3',tag='browser-v'+version,full='MDY-Plan-Browser-'+version+'-win-x64.exe';
   const small='MDY-Components-'+version+'-electron-'+settings.electronVersion+'-node-'+settings.nodeSha256.slice(0,12)+'-win-x64.exe';

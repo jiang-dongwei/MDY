@@ -74,7 +74,8 @@ export class HistoryManager {
    state.pending=null;
    await this.save(actor,state);
   }
-  if(state.pending||state.partial)fail('HISTORY_SNAPSHOT_INCOMPLETE','前一批次有未确认的历史，请先查看历史中的待核对状态，不自动重放。');
+  if(state.pending||state.partial)throw Object.assign(Error('前一批次有未确认的历史，请先查看历史中的待核对状态，不自动重放。'),
+   {code:'HISTORY_SNAPSHOT_INCOMPLETE',outcome:'not_executed'});
   const before={},unsupported=[],external={};const api=new ApiAdapter(this.request);
   for(const s of command.steps.filter(isBusinessWrite)){
    if(!supported(s))unsupported.push({id:s.id,op:s.op,reason:s.op==='script.execute'?'任意脚本副作用不可完整捕获':'该域没有已核实的安全恢复契约'});

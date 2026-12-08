@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {loadPreview,executePreview} from '../bridge.mjs';
+import {loadPreview,executePreview,writeStatus} from '../bridge.mjs';
 import {object,text} from './domains.mjs';
 import {equivalent} from '../../extension/core.js';
+import {call} from '../common.mjs';
 
 const parallelism=3,budgetMs=8500;
 const identityFields={accountId:text,previewJobId:text};
@@ -44,7 +45,7 @@ const targetBlocked=new Set([...uncertain,'pending','blocked','not_executed','in
 const itemKey=item=>JSON.stringify([item?.accountId,item?.previewJobId]);
 const dependencyMet=status=>['success','no_change'].includes(status);
 
-export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loadBatch,execute=executePreview,ms=budgetMs,ledger}={}){
+export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loadBatch,execute=executePreview,ms=budgetMs,ledger,readReceipt=call}={}){
   if(!Array.isArray(args.items)||!args.items.length||args.items.length>30||typeof args.approval!=='string'||!args.approval.trim()||
     (args.allowReview!==undefined&&typeof args.allowReview!=='boolean'))throw Error('需要 1 至 30 条预览和本次确认');
   const seen=new Map(),accounts=new Map(),rows=[];
@@ -87,7 +88,7 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
       }
     }
   }));
-  const active=new Map();
+  const active=new Map(), checkedBlockers=new Map();
   while(true){
     const waiting=rows.filter(row=>!row.result&&!active.has(row));
     for(const row of waiting){
@@ -108,9 +109,27 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
         try{if(!equivalent(resolve(accountId),cfg))throw Error('账号窗口连接已变化；请重新核验及预览');}
         catch(error){return {status:'not_started',reason:error.message};}
         let blocked;
-        try{blocked=useLedger?.reserve({accountId,jobId:executionId,requestId,keys:row.keys});}
+        try{
+          const reservation={accountId,jobId:executionId,requestId,keys:row.keys};
+          blocked=useLedger?.reserve(reservation);
+          // A completed receipt may have arrived after the previous caller's deadline.
+          // Check the original job once, only in this verified account. Never replay it.
+          if(blocked?.accountId===accountId&&blocked.jobId){
+            const seen=checkedBlockers.get(accountId)??new Set();checkedBlockers.set(accountId,seen);
+            const remaining=Math.min(1000,deadline-Date.now());
+            if(remaining>0&&!seen.has(blocked.jobId)){
+              seen.add(blocked.jobId);
+              let receipt;
+              try{receipt=await readReceipt(cfg,'xutu_result',{jobId:blocked.jobId},remaining);}catch{}
+              const original=receipt?.result?.requestId;
+              if(receipt?.id===blocked.jobId&&((original&&original===blocked.requestId)||
+                (!original&&writeStatus(receipt.result)==='not_executed'))&&
+                useLedger.settle(accountId,receipt))blocked=useLedger.reserve(reservation);
+            }
+          }
+        }
         catch(error){return {status:'not_started',reason:error.message};}
-        if(blocked)return {status:'blocked',...(blocked.accountId===accountId?{blockedBy:{jobId:blocked.jobId,requestId:blocked.requestId}}:{}),reason:'此目标或账号还有未核对的工作区写入；未发送本项'};
+        if(blocked)return {status:'blocked',...(blocked.accountId===accountId?{blockedBy:{jobId:blocked.jobId,requestId:blocked.requestId}}:{}),reason:'此目标或账号还有未核对的工作区写入；未发送本项。请用原 jobId 核对回执，不要重发。'};
         const result=await execute(cfg,row.preview,{approval:args.approval,allowReview:args.allowReview??false,deadline,executionId,wait:true});
         if(useLedger){
           try{
