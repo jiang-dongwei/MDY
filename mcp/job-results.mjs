@@ -59,9 +59,19 @@ export function previewViews(jobs,ids){
     if(params?.direct!==undefined)selected.direct=params.direct;
     if(params?.payload)selected.payload={projectId:params.payload.projectId,referenceNumber:params.payload.referenceNumber};
     if(params?.before)selected.before={projectId:params.before.projectId,projectPlanId:params.before.projectPlanId,planId:params.before.planId,nodeSelectionNeedsReview:params.before.nodeSelectionNeedsReview};
-    const before=data?.before;
-    return {id,status:'completed',preview:{previewJobId:id,command:{requestId:preview.command.requestId,steps:[{op,target:target&&{id:target.id},params:selected}]},
-      result:{status:'success',steps:[{data:{permission:data?.permission?{decision:data.permission.decision}:undefined,expectedStatus:data?.expectedStatus,
-        ...(op==='records.review'&&before?{before:{target_id:before.target_id,targetId:before.targetId,kind:before.kind,payload:{planId:before.payload?.planId,projectId:before.payload?.projectId}}}:{})}}]}}};
+    const before=data?.before,proof=data?.permission,website=data?.validation?.website;
+    const decision={permission:proof?{decision:proof.decision}:undefined,expectedStatus:data?.expectedStatus};
+    if(op==='plan.batch'){
+      // Preserve every scalar checked by direct(), but never copy the graph or names.
+      const sameOwner=typeof website?.actor==='string'&&website.actor.length>0&&website.actor===before?.planOwner;
+      Object.assign(decision,{permission:proof?{decision:proof.decision,basis:proof.basis,writeAttempted:proof.writeAttempted,
+        targetId:proof.targetId,revision:proof.revision,reviewStatus:proof.reviewStatus}:undefined,
+        operation:data?.operation,revision:data?.revision,before:{planOwner:sameOwner?'matched':undefined},
+        flowCheck:{canSubmit:data?.flowCheck?.canSubmit},validation:{localStructure:data?.validation?.localStructure,
+          website:{actor:sameOwner?'matched':undefined,write:website?.write,reviewStatus:website?.reviewStatus}}});
+    }
+    if(op==='records.review'&&before)decision.before={target_id:before.target_id,targetId:before.targetId,kind:before.kind,payload:{planId:before.payload?.planId,projectId:before.payload?.projectId}};
+    return {id,status:'completed',preview:{previewJobId:id,command:{requestId:preview.command.requestId,steps:[{op,target:target&&{id:target.id,
+      ...(op==='plan.batch'?{version:target.version}:{})},params:selected}]},result:{status:'success',steps:[{data:decision}]}}};
   });
 }

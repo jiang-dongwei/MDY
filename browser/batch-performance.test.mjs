@@ -7,6 +7,10 @@ import {conflictKeys,multi} from './modules/multi.mjs';
 import {previewViews} from '../mcp/job-results.mjs';
 import {createRelay} from '../mcp/relay.mjs';
 import {jobWaiters} from '../mcp/job-wait.mjs';
+import {reservations} from './modules/write-reservations.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {EventEmitter,once} from 'node:events';
 
 const clientToken='client-fixture'.repeat(4),bridgeToken='bridge-fixture'.repeat(4);
@@ -17,6 +21,12 @@ const fixture=(id,op='records.linkNode',params={taskId:id,planId:'summary',befor
   return {id,kind:'preview',status:'completed',createdAt:Date.now(),result:{previewJobId:id,
     command:{requestId:'req-'+id,steps:[{op,params}]},result:{status:'success',steps:[{data:{...data,largeUserContent:'x'.repeat(15000)}}]}}};
 };
+const planFixture=id=>{
+  const plan=fixture(id,'plan.batch',{}, {permission:{decision:'direct',basis:'plan.batch.owner_import',writeAttempted:false,targetId:'graph',revision:1,reviewStatus:'draft'},
+    revision:1,operation:'plan.batch',before:{planOwner:'fixture-owner'},flowCheck:{canSubmit:true},
+    validation:{localStructure:'passed',website:{actor:'fixture-owner',write:'not_attempted',reviewStatus:'draft'}}});
+  plan.result.command.steps[0].target={id:'graph',version:1};return plan;
+};
 
 test('desktop projection preserves every scheduling and permission decision without transferring full preview content',()=>{
   const jobs=new Map([
@@ -26,7 +36,11 @@ test('desktop projection preserves every scheduling and permission decision with
     fixture('stage','records.submitProjectStage',{projectId:'project'}),fixture('link','records.link',{kind:'task',targetId:'t',planId:'new',before:{planId:'old',projectId:'p'}}),
     fixture('number','records.claimNumber',{kind:'JH'})
   ].map(row=>[row.id,row]));
-  const plan=fixture('plan','plan.batch',{});plan.result.command.steps[0].target={id:'graph',version:1};jobs.set(plan.id,plan);
+  const plan=planFixture('plan');jobs.set(plan.id,plan);
+  assert.equal(direct(plan.result),true);
+  for(const [index,change] of [p=>p.permission.revision=2,p=>p.validation.website.actor='different',p=>p.permission.reviewStatus='submitted',p=>p.flowCheck.canSubmit=false].entries()){
+    const bad=planFixture('bad-'+index);change(bad.result.result.steps[0].data);jobs.set(bad.id,bad);assert.equal(direct(bad.result),false);
+  }
   const views=previewViews(jobs,[...jobs.keys(),'unavailable']);
   for(const {id,status,preview} of views){
     if(status==='unavailable'){assert.equal(id,'unavailable');continue;}
@@ -34,7 +48,46 @@ test('desktop projection preserves every scheduling and permission decision with
     assert.equal(direct(preview),direct(original));assert.deepEqual(conflictKeys(preview),conflictKeys(original));
     assert.equal(preview.command.requestId,original.command.requestId);
   }
-  assert.doesNotMatch(JSON.stringify(views),/largeUserContent/);assert.throws(()=>previewViews(jobs,['node','node']));
+  assert.doesNotMatch(JSON.stringify(views),/largeUserContent|fixture-owner/);assert.throws(()=>previewViews(jobs,['node','node']));
+});
+
+test('default batch submits a verified owner graph through the compact desktop relay',async t=>{
+  const {server,jobs}=createRelay({clientToken,bridgeToken,desktop:true});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const cfg={url:'http://127.0.0.1:'+server.address().port,clientToken};
+  const plan=planFixture('owner');jobs.set(plan.id,plan);
+  const next=async()=>await (await fetch(cfg.url+'/bridge/next',{headers})).json();
+  assert.equal(await next(),null);
+  const run=multi({items:[{accountId:'a',previewJobId:plan.id}],approval:'1'},()=>cfg,{loadBatch:loadPreviewBatch,ms:3000});
+  let dispatched;
+  for(let i=0;i<30&&!dispatched;i++){dispatched=await next();if(!dispatched)await pause(15);}
+  assert.equal(dispatched?.kind,'execute');assert.equal(dispatched.previewJobId,plan.id);
+  const reply=await fetch(cfg.url+'/bridge/result',{method:'POST',headers,body:JSON.stringify({id:dispatched.id,result:result()})});
+  assert.equal(reply.status,200);
+  assert.equal((await run).groups.saved.length,1);
+  assert.equal(await next(),null);
+});
+
+test('account invalidation preserves an unstarted receipt without releasing dispatched work',async t=>{
+  const {server,jobs,invalidate}=createRelay({clientToken,bridgeToken,desktop:true});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const dir=mkdtempSync(join(tmpdir(),'mdy-queue-invalidation-'));
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});});
+  const cfg={url:'http://127.0.0.1:'+server.address().port,clientToken};
+  const ledger=reservations(dir);
+  const queued={id:'not-sent',status:'queued',kind:'execute'},sent={id:'in-flight',status:'dispatched',kind:'execute'};
+  jobs.set(queued.id,queued);jobs.set(sent.id,sent);
+  ledger.reserve({accountId:'a',jobId:queued.id,requestId:'first',keys:['task:one']});
+  ledger.reserve({accountId:'b',jobId:sent.id,requestId:'second',keys:['task:two']});
+  invalidate();
+  const before=await call(cfg,'xutu_result',{jobId:queued.id});
+  const after=await call(cfg,'xutu_result',{jobId:sent.id});
+  assert.equal(before.result.outcome,'not_executed');
+  assert.equal(ledger.settle('a',before),true);
+  assert.equal(ledger.settle('b',after),false);
+  assert.equal(ledger.find('a',queued.id),undefined);
+  assert.equal(ledger.find('b',sent.id).requestId,'second');
 });
 
 async function exercise(fast){

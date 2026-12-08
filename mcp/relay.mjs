@@ -140,7 +140,12 @@ export function createRelay({clientToken,bridgeToken,origins=[],now=()=>Date.now
   }catch{json(400,{error:'INVALID_REQUEST'});}
  });return {server,jobs,invalidate(){
    for(const [id,job] of jobs){
-    if(job.status==='queued'||job.kind==='preview'){jobs.delete(id);receiptWait.wake(id);}
+    if(job.status==='queued'&&job.kind==='execute'){
+     // This job never left the local queue. Keep its terminal receipt so the
+     // workspace can release its reservation when this account signs in again.
+     job.status='completed';job.result={status:'failed',outcome:'not_executed',code:'SESSION_ENDED',message:'账号已退出，未发送写入'};
+     receiptWait.wake(id);
+    }else if(job.status==='queued'||job.kind==='preview'){jobs.delete(id);receiptWait.wake(id);}
    }
  }};
 }
