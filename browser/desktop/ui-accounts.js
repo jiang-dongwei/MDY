@@ -3,21 +3,22 @@ function loginName(account){return account?.name||account?.account||'登录计�
 cards.set('accounts',async()=>{
   const list=el('div');list.className='account-list';$('body').append(list);
   const accounts=await api('accounts');if(!list.isConnected)return;
-  const mine=accounts.find(a=>a.id===state?.id);
   for(const account of accounts){
     const current=account.id===state?.id, row=el('div'),name=el('span',loginName(account));
     row.className='account-row';name.className='identity';name.title=account.account||name.textContent;
     row.append(name);
-    if(current){
-      if(account.identity?.verified)row.append(actionButton('退出',async()=>{await api('logout');await show('accounts');}));
-    }else{
-      const link=el('a',loginName(account));link.href='#';link.className='account-picker';
-      link.onclick=event=>{event.preventDefault();void work(async()=>{await api('openAccountWindow',account.id);await api('dismiss');});};
-      row.replaceChildren(link);
-    }
+    const enter=actionButton('进入',async()=>{
+      if(current)await api(account.identity?.verified?'dismiss':'panel',account.identity?.verified?undefined:'login');
+      else await api('openAccountWindow',account.id);
+    });
+    const logout=actionButton('登出',async()=>{await api('logout',account.id);if(current)await show('accounts');});
+    logout.disabled=true;
+    const reflect=({verified})=>{if(row.isConnected)logout.disabled=!verified;};
+    row.append(enter,logout);
     list.append(row);
+    if(account.identity)reflect(account.identity);else void api('accountRowState',account.id).then(reflect,()=>reflect({}));
   }
-  button('登录',()=>api(mine?.identity?.verified?'newAccount':'panel',mine?.identity?.verified?undefined:'login'),true);
+  button('新增',()=>api('newAccount'),true);
 });
 
 cards.set('login',async()=>{

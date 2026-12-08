@@ -1,11 +1,11 @@
 async function show(key,preserve=false){
   if(!key){await api('dismiss');return;}
   section=key;
-  $('accountBack').hidden=key!=='login';
+  $('accountBack').hidden=!['login','apiSettings'].includes(key);
   $('drawer').hidden=false;
   if(!preserve)status('');
   $('body').replaceChildren();
-  $('title').textContent=({guide:'计划站使用说明',connect:'连接',accounts:'账号',login:'登录计划站',preferences:'偏好',updates:'更新',settings:'设置',error:'提示'})[key];
+  $('title').textContent=({guide:'教程',connect:'连接',apiSettings:'API 设置',accounts:'账号',login:'登录计划站',preferences:'偏好',updates:'更新',settings:'设置',error:'提示'})[key];
   await cards.get(key)?.();
 }
 let copyStatusTimer;
@@ -20,7 +20,7 @@ copyButton.onclick=async()=>{
   finally{copyButton.disabled=false;copyStatusTimer=setTimeout(()=>{notice.textContent='';},6500);}
 };
 for(const b of document.querySelectorAll('[data-op]:not([data-op=copyDom])'))b.onclick=()=>work(()=>b.dataset.op==='github'?api(b.dataset.op):api('panel',b.dataset.op));
-$('accountBack').onclick=()=>work(()=>api('panel','accounts'));
+$('accountBack').onclick=()=>work(()=>api('panel',section==='apiSettings'?'connect':'accounts'));
 $('dismiss').onclick=()=>work(()=>api('dismiss'));
 window.desk.onPanel(key=>{
   updateNotice=null;work(()=>show(key));

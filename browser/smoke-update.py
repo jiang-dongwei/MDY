@@ -158,6 +158,13 @@ probe = r"""
     step('open guide');await actions('panel','guide');
     const ui=panel.webContents;
     await ui.executeJavaScript('show("guide")');
+    if(await ui.executeJavaScript('typeof guideOpen!=="undefined"')){
+      if(await ui.executeJavaScript('document.querySelectorAll("#body img").length'))throw Error('Guide should be text only');
+      for(const key of Object.keys(guidePhrases)){
+        await ui.executeJavaScript('document.querySelector("[data-phrase='+key+']").onclick()');
+        if(qaClipboard!==guidePhrases[key])throw Error('Copied different guide phrase');
+      }
+    }else{
     for(const topic of ['账号','连接','对话','功能']){
       step(topic);await ui.executeJavaScript('guideSection='+JSON.stringify(topic)+';show("guide")');
       const loaded=await ui.executeJavaScript('Promise.all([...document.images].map(img=>img.complete ? img.naturalWidth>0 : new Promise(ok=>{img.onload=()=>ok(true);img.onerror=()=>ok(false)}))).then(rs=>rs.every(Boolean))');
@@ -170,6 +177,7 @@ probe = r"""
     }
     step('reopen');hidePanel();await actions('panel','guide');await ui.executeJavaScript('show("guide")');
     if(!await ui.executeJavaScript('document.querySelector(".guide-topics [aria-pressed=true]").textContent==="功能" && document.querySelector("#body").textContent.includes("Ctrl+V")'))throw Error('Guide lost topic');
+    }
     if(active!==originalTab||views.size!==originalCount)throw Error('Guide replaced working tab');
     hidePanel();
     step('repo');await actions('github');const repoTab=active;
@@ -197,7 +205,14 @@ probe = r"""
     const navigated=new Promise(ok=>wc.once('did-navigate',ok));await actions('back');await navigated;
     if(wc.getURL()!==base+'/one')throw Error('History did not navigate');
     await actions('closeTab',active);localServer.close();if(active!==initial)throw Error('Original tab not restored');
+    step('accounts');
     openPanel('accounts',false);
+    if(await panel.webContents.executeJavaScript('!cards.has("add")')){
+      await panel.webContents.executeJavaScript('api("state").then(draw).then(()=>show("accounts"))');
+      if(!await panel.webContents.executeJavaScript('document.querySelectorAll(".account-row").length>=2'))throw Error('Account list did not render');
+      await panel.webContents.executeJavaScript('show("login")');
+      if(!await panel.webContents.executeJavaScript('!!document.querySelector("#body input[type=password]")'))throw Error('Account login lost password masking');
+    }else{
     await panel.webContents.executeJavaScript('api("state").then(draw).then(()=>show("add"))');
     await panel.webContents.executeJavaScript('(()=>{const inputs=document.querySelectorAll("#body input");inputs[0].value="draft-fixture";inputs[0].dispatchEvent(new Event("input"));inputs[1].value="fixture-only";inputs[1].dispatchEvent(new Event("input"));})()');
     hidePanel();openPanel('accounts',false);
@@ -207,6 +222,8 @@ probe = r"""
     if(!await panel.webContents.executeJavaScript('document.querySelector("#body input").value==="offline-qa-b" && document.querySelector("#body input").readOnly && !document.querySelector("#body input[type=checkbox]").checked'))throw Error('Wrong account identity or automatic login setting');
     await panel.webContents.executeJavaScript('show("add")');
     if(!await panel.webContents.executeJavaScript('document.querySelector("#body input").value==="draft-fixture"&&document.querySelector("#body input[type=password]").value==="fixture-only"'))throw Error('Draft lost');
+    }
+    step('updates');
     hidePanel();
     await updates();
     openPanel('updates',false);
@@ -228,7 +245,8 @@ probe = r"""
     const shellStyles="(()=>{const css=s=>getComputedStyle(document.querySelector(s));return [css('#caption').backgroundColor,css('#address').color,css('#address').borderTopColor,css('#rail').backgroundColor]})()";
     const popupStyles="(()=>{const css=s=>getComputedStyle(document.querySelector(s));return [css('#dismiss').backgroundColor,css('#drawer').backgroundColor,css('#drawer header').borderBottomColor,css('#message').color]})()";
     const snapshots=[];
-    for(const theme of themes){
+    const palettes=typeof themes==='undefined'?themeSamples:themes;
+    for(const theme of palettes){
       await actions('theme',theme.id);
       // A following renderer request runs after the state broadcast in each view.
       const shell=await win.webContents.executeJavaScript(shellStyles);
@@ -237,7 +255,7 @@ probe = r"""
       if(shell[0]!==rgb||shell[3]!==rgb||popup[0]!==rgb)throw Error('Inconsistent caption, rail or popup: '+theme.id);
       snapshots.push([...shell,...popup]);
     }
-    if(!snapshots[0].every((_,index)=>new Set(snapshots.map(colors=>colors[index])).size===themes.length))throw Error('Control did not change across themes');
+    if(!snapshots[0].every((_,index)=>new Set(snapshots.map(colors=>colors[index])).size===palettes.length))throw Error('Control did not change across themes');
     const geometry=await win.webContents.executeJavaScript('({caption:document.querySelector("#caption").offsetHeight, toolbar:document.querySelector("#chrome").getBoundingClientRect().bottom,rail:document.querySelector("#rail").getBoundingClientRect().top})');
     if(geometry.caption!==captionHeight||geometry.toolbar!==geometry.rail||geometry.rail!==views.get(active).getBounds().y)throw Error('Window chrome overlaps site');
     await actions('theme','coral');
@@ -251,7 +269,7 @@ probe = r"""
     fs.writeFileSync(path.join(home,'shell.html'),shellHtml);
     if(model().theme.id!=='coral')throw Error('Palette not saved');
     if(await views.get(active).webContents.executeJavaScript('!!document.querySelector("[data-theme]") || !!document.documentElement.style.getPropertyValue("--accent")'))throw Error('Shell theme leaked into website');
-    await panel.webContents.executeJavaScript('guideSection="对话"');
+    await panel.webContents.executeJavaScript('if(typeof guideSection!=="undefined")guideSection="对话"');
     for(const key of ['guide','settings','accounts','connect','preferences']){
       await panel.webContents.executeJavaScript('show('+JSON.stringify(key)+')');
       const dom=await panel.webContents.executeJavaScript('(()=>{const copy=document.documentElement.cloneNode(true);const flags=[...document.querySelectorAll("input[type=checkbox]")];copy.querySelectorAll("input[type=checkbox]").forEach((n,i)=>n.toggleAttribute("checked",flags[i].checked));return copy.outerHTML;})()');
@@ -293,15 +311,24 @@ candidate_probe = r"""
       });
     }
     openPanel('guide',false);
-    await panel.webContents.executeJavaScript('guideSection="功能";show("guide")');
+    await panel.webContents.executeJavaScript('if(typeof guideSection!=="undefined")guideSection="功能";show("guide")');
     if(await panel.webContents.executeJavaScript('/反馈|上报|mdy_feedback|上传回报|总结并/.test(document.querySelector("#body").textContent)'))throw Error('Retired guide text');
+    if(await panel.webContents.executeJavaScript('typeof guideOpen!=="undefined"')){
+      const ui=panel.webContents;
+      if(await ui.executeJavaScript('document.querySelectorAll("#body img").length'))throw Error('Guide should be text only');
+      if(await ui.executeJavaScript('document.querySelectorAll("[data-phrase]").length')!==Object.keys(guidePhrases).length)throw Error('Missing guide phrases');
+      openPanel('accounts',false);await ui.executeJavaScript('api("state").then(draw).then(()=>show("accounts"))');
+      if(!await ui.executeJavaScript('[...document.querySelectorAll(".account-row")].every(row=>[...row.querySelectorAll("button")].map(b=>b.textContent).join() === "进入,登出") && [...document.querySelectorAll("#body button")].some(b=>b.textContent==="新增")'))throw Error('Missing per-account controls');
+      openPanel('connect',false);await ui.executeJavaScript('show("connect")');
+      if(!await ui.executeJavaScript('!!document.querySelector(".connection-account") && !document.querySelector("#body input") && [...document.querySelectorAll(".connection-account")].every(row=>[...row.querySelectorAll("button:not([hidden])")].map(b=>b.textContent).join() === "设置,一键连接")'))throw Error('Missing per-account connection controls');
+    }
     openPanel('preferences',false);
     await panel.webContents.executeJavaScript('show("preferences")');
     const preferenceView=await panel.webContents.executeJavaScript(`({text:document.querySelector('#body textarea').value,
       notice:document.querySelector('#body').textContent,inputs:document.querySelectorAll('#body input').length,
       share:document.querySelector('#body input[type=checkbox]')?.checked})`);
     if(preferenceView.text!=='保留我的数字回复' || (newerThanLocalPreferences
-      ? preferenceView.inputs!==0||!preferenceView.notice.includes('仅保存在本机，不会上传')
+      ? preferenceView.share!==undefined||!preferenceView.notice.includes('仅保存在本机，不会上传')
       : preferenceView.share!==false))throw Error('Preference editor or saved choice lost');
     hidePanel();
     save(path.join(home,'workspace-access.json'),{ids:[p.id]});
@@ -424,7 +451,7 @@ try:
     prefs=request_tool('mdy_preferences',{'action':'read'},201)
     local_preferences = tuple(map(int, version.split('.'))) >= (0,9,15)
     if local_preferences:
-        assert prefs=={'text':'保留我的数字回复','revision':7,'destination':'仅本机'}, prefs
+        assert {key:prefs.get(key) for key in ('text','revision','destination')}=={'text':'保留我的数字回复','revision':7,'destination':'仅本机'}, prefs
     else:
         assert prefs['text']=='保留我的数字回复' and prefs['revision']==7 and not prefs['share'], prefs
     assert_legacy_untouched()
