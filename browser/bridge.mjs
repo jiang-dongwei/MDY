@@ -50,7 +50,7 @@ export async function executePreview(cfg,preview,{approval,allowReview=false,dea
   const id=preview.previewJobId,requestId=preview.command?.requestId;
   const base={preview:id,requestId};
   if(preview?.result?.steps?.[0]?.data?.permission?.decision==='denied')return {...base,status:'skipped',reason:'网站预览显示当前账号无此权限；未发送执行'};
-  if(!allowReview&&!direct(preview))return {...base,status:'skipped',reason:'该预览无法确认可直接保存'};
+  if(!allowReview&&!direct(preview))return {...base,status:'skipped',reason:preview?.command?.steps?.[0]?.op==='review.submit'?'这项是「提交并自动审核」，不是直存；本次明确确认后用 allowReview:true 执行同一预览':'该预览无法确认可直接保存'};
   if(Date.now()>=deadline)return {...base,status:'not_started',reason:'本次等待预算已用完，未发送此执行请求'};
   let jobId=executionId,ticketStatus;
   try{

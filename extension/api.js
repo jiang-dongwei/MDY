@@ -160,14 +160,18 @@ export class ApiAdapter{
  canManage = session.role === 'admin' || current.planOwner === session.actor;
  const progressEdit = op === 'progress.update' || op === 'progress.complete';
  if (!canManage) {
-  const contentEdit = batchOperations.includes(op) || op === 'plan.batch' || progressEdit;
+  const contentEdit = batchOperations.includes(op) || op === 'plan.batch' || op === 'review.submit' || progressEdit;
   if (!contentEdit || !await canEditPlan(this.request, before, session)) fail('PERMISSION_DENIED');
  }
  trace.id=id;trace.before=clone(before);
  if(t.versionFrom!==undefined)fail('INVALID_SCHEMA','versionFrom 必须由执行器关联到已确认步骤');
  if(['node.batchUpdate','node.renumber'].includes(op))assert(Number.isInteger(t.version),'局部批量修改必须提供读取依据版本');
  if(t.version!==undefined&&t.version!==before.revision)fail('VERSION_CONFLICT');
- if(op==='review.submit'&&['submitted','approved'].includes(before.review?.status))fail('REVIEW_STATUS_CHANGED','计划已待审核或审核通过，不重复送审。');
+ if(op==='review.submit'){
+  if(['submitted','approved'].includes(before.review?.status))fail('REVIEW_STATUS_CHANGED','计划已待审核或审核通过，不重复提交。');
+  assert(!!current.start&&validDate(current.start),'请先保存有效的项目开工日期');
+  assert(Array.isArray(current.edges)&&current.edges.length>0,'计划至少需要一条连线才能提交');
+ }
  if(['review.approve','review.reject'].includes(op)&&before.review?.status!=='submitted')fail('REVIEW_STATUS_CHANGED','仅待审核计划可通过或退回。');
  if(op==='plan.setBusinessAssistant'){
   assert(t.id===id&&Number.isInteger(t.version),'需要稳定计划 ID 和当前版本');
@@ -271,6 +275,7 @@ export class ApiAdapter{
  }
  if(e.mode==='preview')return {data:{...(op==='plan.create'?{plannedTargetId:id}:{}),before:before?.current||null,after:['plan.delete','plan.archive'].includes(op)?null:current,revision:before?.revision,operation:op,rollback:'not_guaranteed',...(flowCheck?{flowCheck}:{}),changes:changes||planDiff(before?.current,current),
   ...(op==='plan.batch'?{permission:planBatchPermission(session,before,t,id)}:{}),
+  ...(op==='review.submit'?{notice:'提交并自动审核：使用本次账号提交已保存的计划。是否通过以官网回读为准。'}:{}),
   validation:{localStructure:'passed',website:{actor:session.actor,permission:'checked_by_read_only_preconditions_not_server_save',write:'not_attempted',reviewStatus:before?.review?.status??null,
    notice:op==='plan.create'?'只检查当前可见计划编号；最终是否允许创建由服务器决定。仅保存新图，不提交审核。':
     ['approved','submitted'].includes(before?.review?.status)&&!op.startsWith('review.')?'当前计划待审核或已审核。网站可能限制保存或改变审核状态；不会自动送审。登记完成日期仍要求固定稿及审核通过。':'本地校验通过不代表网站获准写入。'}}},serverVerified:false};
@@ -283,6 +288,7 @@ export class ApiAdapter{
  await this.options.onPhase?.('submitting');await this.options.beforeSubmit?.();trace.id=id;trace.submitted=true;const written=await this.request(path,'POST',body);
  if(op==='plan.archive'||op==='plan.delete'){const trash=await this.request('/api/trash');if(!trash.some(x=>x.id===id))fail('SERVER_NOT_CONFIRMED','垃圾桶回读未找到目标');return {targetId:id,serverVerified:true,...(backupId?{backupId}:{}),data:{recoverable:true}};}
  await this.options.onPhase?.('verifying');const after=await this.request('/api/plans/'+encodeURIComponent(id));if(after.revision!==written.revision)fail('SERVER_NOT_CONFIRMED','回读版本不一致');
+ if(op==='review.submit'&&!['approved','submitted'].includes(after.review?.status))fail('SERVER_NOT_CONFIRMED','提交后未能核实官网审核状态');
  let verification;
  if(path.endsWith('/change')||path==='/api/plans'||path.endsWith('/import'))verification=verifySaved(current,after.current,{strictLayout:['node.renumber','plan.replace','plan.restoreSnapshot'].includes(op)||op==='plan.batch'&&p.changes.some(c=>c.op==='node.renumber')});
  return {targetId:id,serverVerified:true,websiteState:websiteState(after),...(flowCheck?{flowCheck}:{}),...(backupId?{backupId}:{}),...(changes?{changes}:{}),...(verification?{verification}:{}),beforeVersion:before?.revision,afterVersion:after.revision,data:after};
