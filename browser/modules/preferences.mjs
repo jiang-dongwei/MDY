@@ -3,6 +3,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {home,read,save,settings} from '../common.mjs';
 import {object,text} from './domains.mjs';
+import {defaultTemplateURL,templateURL} from './template-url.mjs';
 const legacyFile=path.join(home,'preferences.json');
 const scopedLegacy=path.join(home,'preferences',...settings.repository.split('/'),'state.json');
 const file=path.join(home,'personal-preferences.json'),lock=file+'.lock';
@@ -18,7 +19,7 @@ function state(record){
   return {...record,text:typeof record.text==='string'?record.text:defaultPreference,
     revision:validRevision(record.revision)?record.revision:0};
 }
-const localView=({text,revision})=>({text,revision,destination});
+const localView=({text,revision,templatePlanURL})=>({text,revision,destination,templatePlanURL:templatePlanURL===undefined?defaultTemplateURL:templateURL(templatePlanURL)});
 function writeLocal(s){
   // Keep old records and Issue identifiers intact, but disable sharing even if 0.9.14 is restored.
   s.repository??=settings.repository;
@@ -57,9 +58,11 @@ function writeText(s,text){
   if(s.revision===Number.MAX_SAFE_INTEGER)throw Error('偏好版本号已达上限');
   s.text=text;s.revision++;delete s.draft;
 }
-export function savePreferences({text,revision}){
+export function savePreferences({text,revision,templatePlanURL}){
   return modify(s=>{
-    checkRevision(s,revision);writeText(s,validateText(text));return localView(s);
+    checkRevision(s,revision);writeText(s,validateText(text));
+    if(templatePlanURL!==undefined)s.templatePlanURL=templateURL(templatePlanURL);
+    return localView(s);
   });
 }
 export async function preferences(a){

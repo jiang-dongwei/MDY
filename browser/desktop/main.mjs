@@ -25,6 +25,7 @@ import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
 import {readPreferences,savePreferences} from '../modules/preferences.mjs';
+import {projectTemplateDOM,templateReader} from './template-plan.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
 const guideAddress='mdy://guide/';
 const newTabPage='https://www.google.com/';
@@ -476,7 +477,8 @@ async function boot(){
   fs.writeFileSync(lock,String(process.pid));
   const file=path.join(p.dir,'connection.json');
   const cfg=fs.existsSync(file)?read(file):{clientToken:randomBytes(32).toString('hex'),bridgeToken:randomBytes(32).toString('hex'),bridgeId:randomUUID()};
-  const desktopRelay=createRelay({...cfg,desktop:true,officialBusiness:(args,signal)=>business?.run(args,signal)??{outcome:'window_not_ready'},officialTokens:(args,signal)=>{
+  let readTemplate;
+  const desktopRelay=createRelay({...cfg,desktop:true,templatePlan:(args,signal)=>readTemplate?.(args,signal)??{outcome:'window_not_ready'},officialBusiness:(args,signal)=>business?.run(args,signal)??{outcome:'window_not_ready'},officialTokens:(args,signal)=>{
     if(args?.accountId!==p.id)return {outcome:'account_mismatch'};
     const {accountId,...operation}=args;
     return issuance?.mcp(operation,signal)??{outcome:'window_not_ready'};
@@ -525,6 +527,14 @@ async function boot(){
     for(const v of views.values())if(siteURL(v.webContents.getURL()))v.webContents.reload();
   },{observe:site=>identities.observe(p,site,{foreground:foreground()}),initiallySignedOut:fs.existsSync(logoutMarker)});
   const closing=new AbortController();win.once('closed',()=>closing.abort());
+  readTemplate=templateReader({accountId:p.id,allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),identity,
+    preferences:readPreferences,request:(url,options)=>partition.fetch(url,options),async project(html){
+      const clean=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,partition:'template-snapshot'}});
+      try{
+        await clean.loadURL('data:text/html,'+encodeURIComponent('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'));
+        return await clean.webContents.executeJavaScript(`(${projectTemplateDOM.toString()})(${JSON.stringify(html)})`);
+      }finally{if(!clean.isDestroyed())clean.destroy();}
+    }});
   business=documentedBusiness({account:p,credential:official,root:home,requireVerified:()=>identity.requireVerified(),sessionGeneration:identity.generation,
     allowed:()=>!closing.signal.aborted&&connectionIds().includes(p.id),async confirm(items){
       if(!foreground())return false;

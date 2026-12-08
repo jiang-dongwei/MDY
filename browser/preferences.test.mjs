@@ -22,7 +22,19 @@ const get=name=>JSON.parse(readFileSync(name,'utf8'));
 const read=()=>dispatch(null,'mdy_preferences',{action:'read'});
 const propose=(text,revision,share)=>dispatch(null,'mdy_preferences',{action:'propose',text,revision,share});
 const confirm=(proposalId,approval='1',share)=>dispatch(null,'mdy_preferences',{action:'confirm',proposalId,approval,share});
-const local=(text,revision)=>({text,revision,destination:'仅本机'});
+const local=(text,revision)=>({text,revision,destination:'仅本机',templatePlanURL:'https://plan.fpgabbs.cn/?plan=00162'});
+
+test('template URL defaults when absent, supports custom and preserves an explicit clear',async()=>{
+  const original=await readPreferences();
+  assert.equal(original.templatePlanURL,'https://plan.fpgabbs.cn/?plan=00162');
+  const tool=()=>dispatch(null,'mdy_template_plan',{action:'url'});
+  assert.deepEqual(await tool(),{outcome:'ok',url:original.templatePlanURL});
+  const custom=await savePreferences({...original,templatePlanURL:'https://plan.fpgabbs.cn/?plan=00001'});
+  assert.equal((await read()).templatePlanURL,'https://plan.fpgabbs.cn/?plan=00001');
+  await assert.rejects(savePreferences({...custom,templatePlanURL:'https://example.invalid/?plan=00001'}));
+  await savePreferences({...custom,templatePlanURL:''});assert.equal((await read()).templatePlanURL,'');
+  assert.deepEqual(await tool(),{outcome:'not_configured'});
+});
 const oldText='  请保留数字回复\n这是旧偏好。  ';
 const oldDraft={id:'prior-preview',text:'等待确认的草稿',revision:7,expires:Date.now()+300000,share:true};
 const pending={text:oldText,revision:7,share:true,sync:'等待同步',repository:settings.repository,key:'old-key',issue:42,lease:'old-lease',until:1,draft:oldDraft};
@@ -125,7 +137,7 @@ test('真实偏好卡保留草稿、处理版本冲突，保存与版本检查�
   window.desk={action:(op,value)=>{
     calls.push(op);
     if(op==='prefsRead')return readPreferences();
-    if(op==='prefsSave'){assert.deepEqual(Object.keys(value).sort(),['revision','text']);return savePreferences(value);}
+    if(op==='prefsSave'){assert.deepEqual(Object.keys(value).sort(),['revision','templatePlanURL','text']);return savePreferences(value);}
     throw Error('Unexpected IPC '+op);
   }};
   const card=window.eval(kitCode+'\n'+uiCode+`
@@ -137,7 +149,7 @@ test('真实偏好卡保留草稿、处理版本冲突，保存与版本检查�
   const click=label=>[...body.querySelectorAll('button')].find(b=>b.textContent===label).onclick();
   await card.show('preferences');
   assert.equal(editor().value,oldText);
-  assert.equal(body.querySelector('input'),null);
+  assert.equal(body.querySelector('input[type=url]').value,'https://plan.fpgabbs.cn/?plan=00162');
   assert.match(body.textContent,/仅保存在本机，不会上传/);
   assert.doesNotMatch(body.textContent,/GitHub|同步|令牌|公开位置/);
   edit('未提交的界面草稿');await card.show('other');await card.show('preferences');
