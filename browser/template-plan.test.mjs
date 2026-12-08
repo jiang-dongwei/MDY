@@ -21,11 +21,14 @@ test('passive DOM projection omits forms, scripts, URLs, attributes and unrelate
 });
 
 test('template requests require the exact authorized account, visible plan and unchanged session',async()=>{
-  const accountId='000000000001',other='000000000002',calls=[];
+  const accountId='000000000001',other='000000000002',calls=[],planId='abcd1234-1234-1234-1234-123456789abc';
   let url=defaultTemplateURL,visible=true,generation=0,signedIn=true,change=false,redirect=false;
   const run=templateReader({accountId,allowed:()=>true,preferences:async()=>({templatePlanURL:url}),identity:{generation:()=>generation,async requireVerified(){if(!signedIn)throw Error();return {username:'fixture'};}},
     async request(uri,options){calls.push(uri);assert.equal(options.method,'GET');assert.equal(options.redirect,'error');
-      if(uri.endsWith('/api/plans')){const r=Response.json(visible?[{displayId:'00162'}]:[]);Object.defineProperty(r,'url',{value:uri});return r;}
+      if(uri.endsWith('/api/plans')||uri.endsWith('/'+planId)){
+        const r=Response.json(uri.endsWith('/api/plans')?(visible?[{displayId:'00162',id:planId}]:[]):{id:planId,current:{title:'示例',nodes:[{id:'1',name:'起点',password:'do-not-copy'}],edges:[{from:'1',to:'2'}]}});
+        Object.defineProperty(r,'url',{value:uri});return r;
+      }
       const r=new Response('<h1>fixture</h1>',{headers:{'Content-Type':'text/html'}});Object.defineProperty(r,'url',{value:redirect?'https://offsite.invalid/':uri});return r;
     },async project(){if(change)generation++;return {dom:'<h1>fixture</h1>'};}});
   const ask=id=>run({accountId:id},new AbortController().signal);
@@ -35,5 +38,6 @@ test('template requests require the exact authorized account, visible plan and u
   visible=false;assert.equal((await ask(accountId)).outcome,'access_denied');assert.equal(calls.length,1);
   visible=true;redirect=true;assert.equal((await ask(accountId)).outcome,'unavailable');redirect=false;
   change=true;assert.equal((await ask(accountId)).outcome,'access_denied');change=false;
-  assert.equal((await ask(accountId)).snapshot,'passive_html');
+  const result=await ask(accountId);assert.equal(result.snapshot,'passive_html');
+  assert.deepEqual(result.graph,{title:'示例',nodes:[{id:'1',name:'起点'}],edges:[{from:'1',to:'2'}],truncated:false});
 });
