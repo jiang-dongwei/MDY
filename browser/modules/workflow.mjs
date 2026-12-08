@@ -1,7 +1,7 @@
 import {aiInstructions} from '../../extension/ai-brief.js';
 import {websiteGuide} from '../../extension/website-guide.js';
 import {object} from './domains.mjs';
-import {actingRules,nextStepRules} from './acting-account.mjs';
+import {actingRules,permissionRules,nextStepRules} from './acting-account.mjs';
 
 export const confirmation='需要选择或确认时，用简短数字菜单说明动作、对象与影响。只有一个待选动作也支持回复 1。单独数字只对应本聊天最近一组尚未回答的选项。目标、账号、版本、影响或预览有效性变化时重新预览确认。已明确授权的同一项工作不重复询问。写入只使用用户实际确认过的预览；数字不能作为跨会话授权。';
 const scheduling=[
@@ -26,6 +26,7 @@ const batch=[
 ];
 const accounts=[
   actingRules,
+  permissionRules,
   nextStepRules,
   '使用 mdy_acting_account 核验执行账号；需选择时用 mdy_accounts 查看会话状态后列出简短选项。只有站点在当前授权范围内明确返回审批人时才引用其信息；不代替审批人执行。',
   '先运行 mdy_accounts。按 accountId 匹配保存的 expectedUsername、服务器 username 和显示姓名 actor，verified 为 true 后再读取业务。多个账号分别核对，重名只按登录账号辨认。',
@@ -56,6 +57,6 @@ const workspace=[
 export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认、工作台查询、官方 API 目录与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser','api','workspace']}})};
 export function workflow(topic='overview'){
   const topics={accounts,browser,api,workspace,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。',workspace:'用 topic=workspace 查看新版工作台查询。'};
+  if(topic==='overview')return {precedence:'通用规则只读。个人偏好可调整使用习惯，不改变账号、确认或权限边界。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。',workspace:'用 topic=workspace 查看新版工作台查询。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }

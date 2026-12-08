@@ -174,7 +174,9 @@ test('MCP stdio 实际列出本机契约并兼容旧调用，不允许任何网�
   put(file,pending);
   const q=(id,method,params)=>({jsonrpc:'2.0',id,method,params});
   const input=[q(1,'initialize'),q(2,'tools/list'),q(3,'tools/call',{name:'mdy_preferences',arguments:{action:'read',share:true}}),
-    q(4,'tools/call',{name:'mdy_preferences',arguments:{action:'confirm',proposalId:oldDraft.id,approval:'1',share:true}})];
+    q(4,'tools/call',{name:'mdy_preferences',arguments:{action:'confirm',proposalId:oldDraft.id,approval:'1',share:true}}),
+    q(5,'tools/call',{name:'mdy_workflow',arguments:{topic:'accounts'}}),
+    q(6,'tools/call',{name:'mdy_workflow',arguments:{topic:'overview'}})];
   const service=new URL('./modules/service.mjs',import.meta.url);
   const result=spawnSync(process.execPath,['--input-type=module','--eval',`
     globalThis.fetch=async()=>{console.error('Unexpected network');process.exit(19);};
@@ -182,9 +184,17 @@ test('MCP stdio 实际列出本机契约并兼容旧调用，不允许任何网�
     cwd:path.dirname(fileURLToPath(import.meta.url)),env:process.env,encoding:'utf8',timeout:10000,input:input.map(x=>JSON.stringify(x)).join('\n')+'\n'
   });
   assert.equal(result.status,0,result.stderr);
-  const [init,list,readback,saveback]=result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line).result);
+  const [init,list,readback,saveback,accountRules,overview]=result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line).result);
   assert.match(init.instructions,/这是旧偏好/);
   assert.match(init.instructions,/操作结果、失败与待审核状态直接在当前对话说明/);
+  for(const rules of [init.instructions,JSON.parse(accountRules.content[0].text).join(' '),JSON.parse(overview.content[0].text).accounts.join(' ')]){
+    assert.match(rules,/官网核验的登录身份.*账号授权范围.*具体对象与操作的权限/);
+    assert.match(rules,/保存登录不等于委托/);
+    assert.match(rules,/只读操作无需另外确认.*写入按现有流程预览并确认一次/);
+    assert.match(rules,/权限拒绝或未知时停下.*不自动换号/);
+    assert.match(rules,/待审只查原申请/);
+  }
+  assert.match(JSON.parse(overview.content[0].text).precedence,/不改变账号、确认或权限边界/);
   assert.doesNotMatch(init.instructions,/(?:上传|提交|发送).{0,8}(?:回报|汇报|复盘)/u);
   const tool=list.tools.find(t=>t.name==='mdy_preferences');
   assert.match(tool.description,/不会上传/);
