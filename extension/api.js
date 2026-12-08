@@ -2,6 +2,7 @@ import {planAccess,readRelations} from './plan-relations.js';
 import {workspaceReads} from './workspace.js';
 import {readWorkspace} from './workspace-results.js';
 import {recordReads,recordWrites,runRecord} from './records.js';
+import {readProjectTaskTypes} from './project-task-types.js';
 import {edgePermission,permission,readPermission} from './permissions.js';
 import {inspectFlow,enforceFlow} from './flow-check.js';
 import {verifySaved} from './recovery.js';
@@ -101,7 +102,8 @@ export class ApiAdapter{
  if(recordWrites.includes(op))return await runRecord(async(path,method,body)=>{
   if(method==='POST')try{await this.options.beforeSubmit?.();}catch(error){error.outcome='not_executed';throw error;}
   return this.request(path,method,body);
- },s,e);
+ },s,e,session);
+ if(op==='records.projectTaskTypes')return {data:await readProjectTaskTypes(this.request,p.projectId,session),serverVerified:true};
  if(Object.hasOwn(workspaceReads,op))return {data:await readWorkspace(this.request,op,p,session),serverVerified:true};
  if(reads[op])return {data:await this.request(reads[op]),serverVerified:true};
  if(['task.assign','task.updateStatus'].includes(op)){

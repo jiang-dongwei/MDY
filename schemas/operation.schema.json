@@ -1676,6 +1676,31 @@
     {
       "type": "object",
       "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "records.projectTaskTypes"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
         "op"
       ],
       "properties": {
@@ -2691,6 +2716,48 @@
             "projectId",
             "issue",
             "reason",
+            "before"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "records.setProjectTaskType"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": {
+              "type": "string",
+              "minLength": 1
+            },
+            "notRequired": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "before": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "projectId",
+            "type",
+            "notRequired",
             "before"
           ],
           "additionalProperties": false

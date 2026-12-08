@@ -22,6 +22,7 @@ const codexList = {page,q:text,...grid};
 export const commissionRead='records.commissionSummary';
 
 const routes = {
+  'records.projectTaskTypes':['/api/records/project-task-types',{projectId:id},['projectId']],
   'records.trash':['/api/trash',{}],
   'records.projectTodos':['/api/records/project-todos',{...pagination,...grid,projectNumber:text,pendingOnly:{type:'boolean'}}],
   'records.projectPage':['/api/records/projects',recordList],
@@ -53,9 +54,11 @@ workspaceSchemas['records.submitProjectStage']=contract({
 workspaceSchemas['records.excludeProjectCheck']=contract({
   projectId:id,issue:id,reason:{type:'string',minLength:1,maxLength:1000},before:{type:'object'}
 },['projectId','issue','reason','before']);
+workspaceSchemas['records.setProjectTaskType']=contract({projectId:id,type:id,notRequired:{type:'boolean'},reason:{type:'string',maxLength:500},before:{type:'object'}},['projectId','type','notRequired','before']);
 
 export function workspacePath(op,params={}) {
   const [url,fields] = routes[op];
+  if(op==='records.projectTaskTypes')return url+'?id='+encodeURIComponent(params.projectId);
   if(op==='records.projectNodes')return url+'/'+encodeURIComponent(params.projectId)+'/nodes';
   if(op===commissionRead)return url+'/'+encodeURIComponent(params.projectId);
   if(op==='records.requestPage'||op==='records.boardPage')return url; // Website loads its visible list before filtering.

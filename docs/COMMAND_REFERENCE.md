@@ -175,6 +175,46 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## plan.addOtherAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "assistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "assistant"
+  ],
+  "additionalProperties": false
+}
+```
+
+## plan.setBusinessAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "expectedBusiness": {
+      "type": "string"
+    },
+    "businessAssistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "expectedBusiness",
+    "businessAssistant"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## plan.create
 
 ```json
@@ -1545,6 +1585,24 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## records.projectTaskTypes
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "projectId"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## records.trash
 
 ```json
@@ -2430,6 +2488,41 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     "projectId",
     "issue",
     "reason",
+    "before"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.setProjectTaskType
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notRequired": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "before": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "projectId",
+    "type",
+    "notRequired",
     "before"
   ],
   "additionalProperties": false

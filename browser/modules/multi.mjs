@@ -32,7 +32,7 @@ export function conflictKeys(preview){
       if(!target||!['project','task'].includes(row.kind))return ['*'];
       add(row.kind,target);add('plan',row.payload?.planId);add('project',row.payload?.projectId);break;
     }
-    case 'records.submitProjectStage':case 'records.excludeProjectCheck':add('project',p.projectId);break;
+    case 'records.submitProjectStage':case 'records.excludeProjectCheck':case 'records.setProjectTaskType':add('project',p.projectId);break;
     case 'plan.create':case 'plan.copy':add('plan-number',p.number);break;
     case 'records.claimNumber':add('number-claim',p.kind);break;
   }

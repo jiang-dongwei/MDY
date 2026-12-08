@@ -1,9 +1,10 @@
 import {workspaceReads,workspacePath} from './workspace.js';
 import {assert,fail,equivalent,validDate,operationId} from './core.js';
 import {nodePermission,todoPermission,recordReviewPermission,recordSubmissionPermission} from './permissions.js';
+import {changeProjectTaskType} from './project-task-types.js';
 
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests'};
-export const recordWrites = ['records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck'];
+export const recordWrites = ['records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
 export function isDuplicateNodeRequestRejection(error) {
  return error?.code==='VERSION_CONFLICT' &&
     error.message==='服务器 HTTP 409：该任务已有节点关联申请待负责人审核，请先处理现有申请';
@@ -38,7 +39,9 @@ export function isProjectStatusUpdate(params, before) {
 }
 export const normalizeRecordPlanId = value => value === null ? '' : value;
 
-export async function runRecord(request, step, envelope) {
+export async function runRecord(request, step, envelope,session) {
+ if(step.op==='records.setProjectTaskType')try{return await changeProjectTaskType(request,step,envelope,session);}
+ catch(error){error.outcome??='not_executed';throw error;}
  if(['records.submitProjectStage','records.excludeProjectCheck'].includes(step.op))
   return runProjectTodo(request,step,envelope);
 
