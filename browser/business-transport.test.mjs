@@ -38,6 +38,15 @@ test('fixed origin reads require assignment, matching session and exact account'
   assert.deepEqual(await call('read',{resource:'tasks',size:1}),{outcome:'read',assignment:'user_selected',items:[{id:'task',status:'等待',targetDate:''}]});
 });
 
+test('another account or unverified session cannot approve an existing API preview',async t=>{
+  const {call,state,input}=fixture(t);
+  const p=await call('preview',input);
+  assert.equal((await call('execute',{accountId:'different',previewId:p.previewId,approval:'1'})).outcome,'unavailable');
+  state.verified=false;
+  assert.equal((await call('execute',{previewId:p.previewId,approval:'1'})).outcome,'unavailable');
+  assert.equal(state.confirms,0);assert.equal(state.posts,0);
+});
+
 test('single native confirmation; fields checked once before POST and one observation after uncertain 201',async t=>{
   const {call,state,input}=fixture(t);
   const p=await call('preview',input);assert.equal(p.outcome,'preview');assert.equal(state.posts,0);

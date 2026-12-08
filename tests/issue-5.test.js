@@ -87,6 +87,17 @@ test('readable and editable do not imply direct-save; unknown review remains non
  assert.equal(f.posts().length,0);
 });
 
+test('changing the acting account cannot reuse a plan preview or send a write',async()=>{
+ const f=fixture();
+ assert.equal(direct(await f.preview()),true);
+ f.web.actor='OTHER_ACCOUNT';
+ const result=await f.execute();
+ assert.equal(result.code,'TARGET_CHANGED');
+ assert.equal(writeStatus(result),'not_executed');
+ assert.equal(f.entered(),0);
+ assert.equal(f.posts().length,0);
+});
+
 for(const phase of ['initial','final','dispatched'])test(`review race at ${phase}: settle only a known unexecuted receipt`,async()=>{
  const f=fixture(),dir=mkdtempSync(join(tmpdir(),'mdy-issue-5-'));
  try{
