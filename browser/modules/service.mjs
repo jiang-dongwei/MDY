@@ -10,6 +10,7 @@ import {preferenceTool,preferences,readPreferences} from './preferences.mjs';
 import {reservations} from './write-reservations.mjs';
 import {apiCatalog,apiCatalogTool,catalogPeriod} from './api-catalog.mjs';
 import {parallelReads,parallelReadTool} from './parallel-reads.mjs';
+import {actingAccount,actingRules} from './acting-account.mjs';
 const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
@@ -20,6 +21,7 @@ const tools=[
   {name:'mdy_api_tokens',description:'按已授权并登录核验的账号查看本机令牌状态、官网到期列表或准备生成。prepare 需要 purpose，必须在对应账号窗口本机确认；不会返回令牌。',
     inputSchema:object({...scoped,action:{enum:['status','list','prepare']},purpose:{type:'string',minLength:1,maxLength:40}},['accountId','action'])},
   {name:'mdy_accounts',description:'列出本连接可用账号。',inputSchema:object({})},
+  {name:'mdy_acting_account',description:'只读核验准备执行的账号；候选账号不代表有业务或审批权限。不会自动登录、切换或探测其他账号权限。',inputSchema:object({...scoped,actor:text}),annotations:{readOnlyHint:true}},
   {name:'mdy_connection',description:'检查所选账号的连接和登录会话，返回任务编号。',inputSchema:object(scoped)},
   {name:'mdy_login',description:'用该账号已保存的凭据切换，并回读网站会话核对登录身份。',inputSchema:object(scoped)},
   {name:'mdy_receipt',description:'按原账号与 jobId 读取回执；queued/dispatched 仍可查询，不重发。',inputSchema:object({...scoped,jobId:text,path:{type:'array',items:text},offset:{type:'integer'},limit:{type:'integer'}},['jobId'])},
@@ -33,11 +35,13 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
   const list=()=>access(p);
   const resolve=id=>{
     const ids=list();if(id===undefined&&ids.length===1)id=ids[0];
+    if(id===undefined&&ids.length>1)throw Error('有多个已授权账号；请用 mdy_accounts 核对后明确指定 accountId');
     if(!ids.includes(id))throw Error('请选择本连接已授权的账号');
     return read(path.join(profile(id).dir,'connection.json'));
   };
   if(name==='mdy_preferences')return preferences(args);
   if(name==='mdy_workflow')return workflow(args.topic);
+  if(name==='mdy_acting_account')return actingAccount(args,{ids:list,check:id=>readIdentity(resolve(id),id,false,Date.now()+8000)});
   if(name==='mdy_api_catalog')return catalog.lookup(args);
   if(name==='mdy_template_plan'){
     if(args.action==='url'){const {templatePlanURL:url}=await readPreferences();return url?{outcome:'ok',url}:{outcome:'not_configured'};}
@@ -56,6 +60,7 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
   async function check(cfg,selected,deadline){
     const info=await readIdentity(cfg,selected,false,deadline);
     if(!info.verified)throw Error(info.message||'账号身份未核验');
+    if(!list().includes(selected))throw Error('账号授权已变化');
     return cfg;
   }
   const checked=id=>check(resolve(id),id??list()[0]);
@@ -77,6 +82,7 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
   const wire={mdy_connection:'xutu_status',mdy_login:'xutu_login',mdy_receipt:'xutu_result'}[name];
   if(!wire)throw Error('未知工具');
   const {accountId,...params}=args;
+  if(name==='mdy_login'&&typeof accountId!=='string')throw Error('登录必须由用户明确指定 accountId');
   const cfg=resolve(accountId),selected=accountId??list()[0];
   async function reconcile(reserved,verified=false){
     const deadline=Date.now()+8000;
@@ -120,7 +126,7 @@ export async function serve(id,{catalog=apiCatalog}={}){
     let q;try{
       q=JSON.parse(line);if(q.id===undefined)continue;
       let result;
-      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:confirmation+' 通用工作规则只读。操作习惯与通用规则冲突时优先采用个人偏好，遵守当前授权及网站权限。当前个人偏好：'+(await readPreferences()).text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。切换账号、更新或重启先读 mdy_workflow 的 accounts 和 browser 主题；核对每个 accountId 的 verified、username、actor 和 browserVersion。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。操作结果、失败与待审核状态直接在当前对话说明。'};
+      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:confirmation+' '+actingRules+' 通用工作规则只读。个人偏好可调整操作习惯，不改变账号、确认或权限边界。当前个人偏好：'+(await readPreferences()).text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。切换账号、更新或重启先读 mdy_workflow 的 accounts 和 browser 主题；核对每个 accountId 的 verified、username、actor 和 browserVersion。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。操作结果、失败与待审核状态直接在当前对话说明。'};
       else if(q.method==='tools/list')result={tools};
       else if(q.method==='ping')result={};
       else if(q.method==='tools/call'){
