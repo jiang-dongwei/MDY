@@ -97,6 +97,20 @@ function formatSummary(report) {
   ].join('\n');
 }
 
+function actionAnnotations(report) {
+  const messages = [];
+  if (report.reviewRequired) {
+    messages.push('::warning title=Public static asset review required::Published static content differs from the reviewed baseline or has no baseline. This is not a compatibility verdict.');
+  }
+  if (!report.complete && !report.monitorError) {
+    messages.push('::error title=Public static asset collection incomplete::Some public assets could not be collected or validated. See the summary for individual failures and any independently observed changes.');
+  }
+  if (report.monitorError) {
+    messages.push('::error title=Public static asset monitor configuration error::Check that the reviewed baseline exists and has valid asset signatures.');
+  }
+  return messages;
+}
+
 export async function runSiteWatch({
   baselineFile = new URL('../site-baseline.json', import.meta.url),
   reportFile = 'compatibility-report.json', summaryFile = process.env.GITHUB_STEP_SUMMARY,
@@ -114,7 +128,10 @@ export async function runSiteWatch({
 
   await fs.writeFile(reportFile, `${JSON.stringify(report, null, 2)}\n`);
   const summary = formatSummary(report);
-  if (summaryFile) await fs.appendFile(summaryFile, summary, 'utf8');
+  if (summaryFile) {
+    await fs.appendFile(summaryFile, summary, 'utf8');
+    for (const message of actionAnnotations(report)) console.log(message);
+  }
   console.log(summary);
   return exitCodes[report.status];
 }

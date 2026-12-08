@@ -105,7 +105,8 @@ test('runner writes JSON and CI summary with the correct non-green exit code and
   const baselineFile = join(dir, 'baseline.json');
   const reportFile = join(dir, 'compatibility-report.json');
   const summaryFile = join(dir, 'summary.md');
-  t.mock.method(console, 'log', () => {});
+  const log = t.mock.method(console, 'log', () => {});
+  const annotations = () => log.mock.calls.map(call => call.arguments[0]).filter(line => line.startsWith('::'));
   const run = fetchAsset => runSiteWatch({ baselineFile, reportFile, summaryFile, fetchAsset });
   const readReport = async () => JSON.parse(await fs.readFile(reportFile, 'utf8'));
   for (const invalidBaseline of [null, '{invalid', '{}', '{"app.js":"invalid"}', JSON.stringify({ 'other.js': 'a'.repeat(64) })]) {
@@ -118,17 +119,29 @@ test('runner writes JSON and CI summary with the correct non-green exit code and
     assert.equal(report.monitorError, 'missing_or_invalid_baseline');
     assert.equal(report.complete, false);
   }
+  assert.ok(annotations().every(line => line.startsWith('::error title=Public static asset monitor configuration error::')));
+  assert.equal(annotations().length, 5);
   const source = JSON.stringify(oldCoverage);
   await fs.writeFile(baselineFile, source);
+  log.mock.resetCalls();
   assert.equal(await run(fixture()), 2);
+  assert.deepEqual(annotations().map(line => line.split('::')[1]), ['warning title=Public static asset review required']);
   assert.equal(await fs.readFile(baselineFile, 'utf8'), source);
   assert.deepEqual((await readReport()).unbaselined, names.slice(7));
+  log.mock.resetCalls();
   assert.equal(await run(fixture({ 'app.js': () => new Response('unavailable', { status: 503 }) })), 3);
+  assert.deepEqual(annotations().map(line => line.split('::')[1]), ['warning title=Public static asset review required', 'error title=Public static asset collection incomplete']);
   assert.equal(await fs.readFile(baselineFile, 'utf8'), source);
   assert.equal((await readReport()).status, 'fetch_failed');
   assert.match(await fs.readFile(summaryFile, 'utf8'), /app\.js \(http, HTTP 503\)/);
   await fs.writeFile(baselineFile, JSON.stringify(completeBaseline));
+  log.mock.resetCalls();
+  assert.equal(await run(fixture({ 'app.js': () => new Response(privateMarker, { status: 503 }) })), 3);
+  assert.deepEqual(annotations().map(line => line.split('::')[1]), ['error title=Public static asset collection incomplete']);
+  assert.ok(!annotations()[0].includes(privateMarker));
+  log.mock.resetCalls();
   assert.equal(await run(fixture()), 0);
+  assert.deepEqual(annotations(), []);
 });
 
 test('CLI refuses the old baseline update flag before contacting the site', () => {
