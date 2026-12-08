@@ -72,7 +72,7 @@ test('an unresolved history entry for one plan blocks another plan of the same a
  const pending=(await history.list(actor)).pending;
  assert.equal(pending.requestId,first.requestId);
  f.calls.length=0;
- await assert.rejects(history.prepare(actor,other),{code:'HISTORY_SNAPSHOT_INCOMPLETE'});
+ await assert.rejects(history.prepare(actor,other),{code:'HISTORY_SNAPSHOT_INCOMPLETE',outcome:'not_executed'});
  assert.deepEqual(f.calls,[]);
  assert.deepEqual((await history.list(actor)).pending,pending);
 });

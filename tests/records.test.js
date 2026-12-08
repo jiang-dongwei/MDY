@@ -4,13 +4,14 @@ import {matchesRecord} from '../extension/records.js';
 import {ApiAdapter} from '../extension/api.js';
 import {McpGate} from '../extension/mcp-policy.js';
 import {multi} from '../browser/modules/multi.mjs';
+import {direct,executePreview,writeStatus} from '../browser/bridge.mjs';
 import {domainRequest,domains} from '../browser/modules/domains.mjs';
 import {integrated,site,envelope} from './v25-helpers.js';
 
 function fixture(){
  const web=site(), requests=[], tasks=[], projects=[{id:'P',kind:'internal',referenceNumber:'JH-QA',shortName:'QA',owner:'USER_A',planId:''}],meta={reviewer:false,types:['硬件'],statuses:['等待','已完成'],users:['USER_A']};
  const base=web.request,posts=[];
- let alter=false, reject=false;
+ let alter=false, reject=false, applyTaskUpdate=false;
  web.request=async(path,method='GET',body)=>{
   if(path==='/api/number-claims/options?kind=JH')return {items:[{number:'JH-QA'}]};
   if(path==='/api/records/meta')return structuredClone(meta);
@@ -25,13 +26,15 @@ function fixture(){
    const row={...structuredClone(body),id:'R'+requests.length,status:body.direct?'approved':'pending'};
    requests.push(row);
    if(alter)row.payload.shortName='Unexpected';
+   if(applyTaskUpdate&&body.kind==='task'&&body.action==='update'&&body.direct)
+    Object.assign(tasks.find(task=>task.id===body.targetId),body.payload);
    return {id:row.id,status:row.status};
   }
   return base(path,method,body);
  };
  const system=integrated(web),gate=new McpGate(c=>system.executor.run(c),async()=>web.actor);
  const command=(op,params)=>envelope([{id:'r',op,params}]);
- return {web,gate,system,meta,requests,tasks,projects,posts,command,api:new ApiAdapter(web.request),set alter(v){alter=v;},set reject(v){reject=v;}};
+ return {web,gate,system,meta,requests,tasks,projects,posts,command,api:new ApiAdapter(web.request),set alter(v){alter=v;},set reject(v){reject=v;},set applyTaskUpdate(v){applyTaskUpdate=v;}};
 }
 const payload={projectGroupName:'测试项目群',kind:'internal',referenceNumber:'JH-QA',shortName:'QA',owner:'USER_A'};
 test('explicit reviewer uses its own scope, preview and confirmation without falling back to the default account',async()=>{
@@ -126,4 +129,50 @@ test('a date-only edit preserves the exact stored title in preview, submission a
  step.params.payload.subject='NEW_NAME';
  const renamed=await f.api.run(step,{mode:'preview'});
  assert.equal(renamed.data.after.payload.title,'硬件_NEW_NAME');
+});
+
+function cancelFixture(reviewer){
+ const f=fixture();f.meta.reviewer=reviewer;f.meta.statuses.push('待验收','已取消');
+ const before={id:'T',projectId:'P',owner:'USER_A',type:'硬件',subject:'QUAL',title:'硬件-QUAL',status:'待验收',
+  targetDate:'2026-12-12',completedAt:'',boardName:'Board',boardSource:'customer',wxNumber:'WX1',note:'Keep'};
+ f.tasks.push(structuredClone(before));
+ const command=f.command('records.submit',{kind:'task',action:'update',targetId:before.id,before,payload:{status:'已取消'},direct:reviewer});
+ const preview=()=>f.gate.handle({kind:'preview',id:'cancel',command});
+ const run=()=>f.gate.handle({kind:'execute',previewJobId:'cancel',approval:'1'});
+ return {...f,command,preview,run,enableReadback:()=>{f.applyTaskUpdate=true;}};
+}
+
+test('waiting-acceptance cancellation uses the reviewer record edit and verifies the actual task',async()=>{
+ const f=cancelFixture(true);f.enableReadback();
+ const preview=await f.preview();assert.equal(direct(preview),true);assert.equal(f.posts.length,0);
+ const expected={...f.tasks[0],status:'已取消'};delete expected.id;
+ assert.deepEqual(preview.result.steps[0].data.after,{kind:'task',action:'update',targetId:'T',payload:expected,direct:true});
+ const outcome=await f.run();
+ assert.equal(writeStatus(outcome),'success');assert.equal(f.posts.length,1);
+ assert.equal(outcome.steps[0].data.task.status,'已取消');
+ await assert.rejects(f.run(),{code:'PREVIEW_EXPIRED'});assert.equal(f.posts.length,1);
+});
+
+test('ordinary cancellation is previewed as an application and never runs without explicit review opt-in',async()=>{
+ const f=cancelFixture(false),preview=await f.preview();
+ assert.equal(direct(preview),false);assert.equal(preview.result.steps[0].data.permission.decision,'review');
+ const skipped=await executePreview({},preview,{approval:'1',invoke:async()=>assert.fail('must not dispatch')});
+ assert.equal(skipped.status,'skipped');assert.match(skipped.reason,/allowReview:true/);
+ const outcome=await f.run();
+ assert.equal(writeStatus(outcome),'pending');assert.equal(f.posts.length,1);assert.equal(f.posts[0].direct,false);
+ assert.equal(f.tasks[0].status,'待验收');
+});
+
+test('cancellation rechecks identity, exact task state and reviewer permission; uncertain readback does not become success',async()=>{
+ for(const change of ['actor','permission','state','readback']){
+  const f=cancelFixture(true);assert.equal(direct(await f.preview()),true);
+  if(change==='actor'){
+   f.web.actor='USER_B';await assert.rejects(f.run(),{code:'TARGET_CHANGED'});assert.equal(f.posts.length,0);continue;
+  }
+  if(change==='permission')f.meta.reviewer=false;
+  if(change==='state')f.tasks[0].status='已完成';
+  const outcome=await f.run();
+  assert.equal(writeStatus(outcome),change==='readback'?'unconfirmed':'not_executed');
+  assert.equal(f.posts.length,change==='readback'?1:0);
+ }
 });

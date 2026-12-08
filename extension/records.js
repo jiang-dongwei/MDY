@@ -1,6 +1,6 @@
 import {workspaceReads,workspacePath} from './workspace.js';
 import {assert,fail,equivalent,validDate,operationId} from './core.js';
-import {nodePermission,todoPermission,recordReviewPermission,recordSubmissionPermission} from './permissions.js';
+import {nodePermission,todoPermission,permission,recordReviewPermission,recordSubmissionPermission} from './permissions.js';
 import {changeProjectTaskType} from './project-task-types.js';
 
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests'};
@@ -12,6 +12,9 @@ export function isDuplicateNodeRequestRejection(error) {
 const listPath = kind => '/api/records/' + (kind === 'project' ? 'projects' : 'tasks');
 export const projectRecordFields = ['kind','referenceNumber','shortName','customerGroupName','internalGroupName','projectGroupName','owner','category','status','startDate','targetDate','note'];
 export const taskRecordFields = ['projectId','type','subject','boardName','owner','status','completedAt','targetDate','content','deliverable','note'];
+export const taskCancellationFields = [...taskRecordFields,'boardSource','wxNumber'];
+const waitingTaskCancellation = p => p.kind==='task' && p.action==='update' &&
+ p.payload?.status==='已取消' && Object.keys(p.payload).length===1;
 export function taskTitle(payload, before) {
  if(typeof before?.title==='string' && payload.type===before.type && payload.subject===before.subject) return before.title;
  return payload.type+'_'+payload.subject;
@@ -47,9 +50,10 @@ export async function runRecord(request, step, envelope,session) {
 
  const p=step.params, meta=await request('/api/records/meta');
  const review=step.op==='records.review', link=step.op==='records.link';
+ const cancel=step.op==='records.submit' && waitingTaskCancellation(p);
  if(step.op==='records.claimNumber'||step.op==='records.linkNode')return workspaceWrite(request,step,envelope,meta);
  if (link && meta.canAssociate!==true) fail('PERMISSION_DENIED');
- if (p.direct && !meta.reviewer) fail('PERMISSION_DENIED');
+ if (p.direct && meta.reviewer!==true) fail('PERMISSION_DENIED');
  if (envelope.execution?.backup) fail('UNSUPPORTED_BY_SITE','项目与任务申请暂不支持历史恢复');
  let current=null, kind=p.kind, action=p.action, targetId=p.targetId||'';
  if(review){
@@ -59,17 +63,21 @@ export async function runRecord(request, step, envelope,session) {
   assert(current.status==='pending','申请已经处理，请重新读取');
   kind=current.kind;action=current.action;targetId=current.targetId||'';
  }else if(link||action==='update'){
-  current=(await request(listPath(kind))).find(r=>r.id===targetId);
+  const rows=await request(listPath(kind));
+  current=rows.find(r=>r.id===targetId);
   if(!current)fail('TARGET_NOT_FOUND');
+  if(cancel&&rows.filter(r=>r.id===targetId).length!==1)fail('TARGET_AMBIGUOUS');
  }
  if(current&&!equivalent(current,p.before))fail('VERSION_CONFLICT','记录已变化，请重新读取并预览');
+ if(cancel && (current.status!=='待验收'||!meta.statuses?.includes('已取消')))
+  fail('VERSION_CONFLICT','只可从待验收状态预览此取消操作，且已取消须在网站的可选状态中。');
  let payload;
  if(review&&['nodes','link'].includes(action))payload=current.payload;
  else if(!link){
   assert(p.payload,'需要项目或任务变更内容');
   assert(kind==='project'||kind==='task','未知记录类型');
-  assert(kind==='project'?p.payload.shortName:p.payload.subject,'记录类型与内容不匹配');
-  const fields=kind==='project'?projectRecordFields:taskRecordFields;
+  assert(cancel?current.subject:kind==='project'?p.payload.shortName:p.payload.subject,'记录类型与内容不匹配');
+  const fields=kind==='project'?projectRecordFields:cancel?taskCancellationFields:taskRecordFields;
   const original=review?current.payload:current;
   payload={...Object.fromEntries(Object.entries(original||{}).filter(([key])=>fields.includes(key))),...p.payload};
   if(kind==='task'){
@@ -77,7 +85,7 @@ export async function runRecord(request, step, envelope,session) {
    payload.title=taskTitle(payload,original);
    if(payload.status)assert(meta.statuses?.includes(payload.status),'任务状态无效');
    const projects=await request('/api/records/projects');
-   assert(projects.some(r=>r.id===payload.projectId),'请选择现有项目');
+   assert(cancel?projects.filter(r=>r.id===payload.projectId).length===1:projects.some(r=>r.id===payload.projectId),'请选择现有项目');
   }
   assert(meta.users?.includes(payload.owner),'负责人不在当前人员列表');
   for(const field of ['startDate','targetDate','completedAt'])if(payload[field]!==undefined)assert(validDate(payload[field]),'日期无效');
@@ -99,12 +107,18 @@ export async function runRecord(request, step, envelope,session) {
  const body=review?{decision:p.decision,payload,note:p.note||''}:link?{kind,targetId,planId:p.planId}:{kind,action,targetId,payload,direct:p.direct||false};
  if(review&&p.decision==='reject')assert(p.note?.trim(),'退回需要原因');
  const notice='记录接口未提供原子版本条件，执行前比较完整读取依据；提交期间并发修改仍由网站处理。';
- if(envelope.mode==='preview')return {data:{before:current,after:body,notice,permission:review?recordReviewPermission(current):recordSubmissionPermission(meta,step.op,p.direct?'direct':'review'),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
+ const previewPermission=()=>cancel?permission(p.direct?'direct':'review','records.tasks.visible / records.meta.reviewer',p.direct?
+  '网站允许当前审核账号走任务编辑的保存流程；最终以网站回读为准。':
+  '使用原账号提交普通修改申请；可能需要审核，最终状态由网站决定。'):
+  review?recordReviewPermission(current):recordSubmissionPermission(meta,step.op,p.direct?'direct':'review');
+ if(envelope.mode==='preview')return {data:{before:current,after:body,notice,permission:previewPermission(),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
  const previousRequests=review?[]:await request('/api/records/requests');
  const taskCreate=!review&&kind==='task'&&action==='create'&&!p.direct;
  const previousTaskIds=new Set(taskCreate?(await request(listPath('task'))).map(task=>task.id):[]);
+ let posted=false;
  try{
   const result=await request(endpoint,'POST',body);
+  posted=true;
   let saved;
   if(link){
    saved=(await request(listPath(kind))).find(r=>r.id===targetId);
@@ -129,8 +143,18 @@ export async function runRecord(request, step, envelope,session) {
   }
   else {
    const requests=await request('/api/records/requests');
-   const id=review?p.requestId:result.id;
+   const id=review?p.requestId:(result?.requestId??result?.id);
    saved=requests.find(r=>r.id===id);
+   if(cancel){
+    const receiptMatches=r=>Boolean(r?.id)&&!previousRequests.some(old=>old.id===r.id)&&r.kind===kind&&r.action===action&&
+     (r.target_id??r.targetId)===targetId&&matchesRecord(r.payload,payload,true,current);
+    if(!receiptMatches(saved))fail('SERVER_NOT_CONFIRMED');
+    if(saved.status==='pending'&&!p.direct)return {data:{record:saved,notice,status:'pending'},serverVerified:true};
+    if(saved.status!=='approved')fail('SERVER_NOT_CONFIRMED');
+    const tasks=(await request(listPath(kind))).filter(row=>row.id===targetId);
+    if(tasks.length!==1||!matchesRecord(tasks[0],payload,true,current))fail('SERVER_NOT_CONFIRMED');
+    return {data:{record:saved,task:tasks[0],notice,status:'approved'},serverVerified:true};
+   }
    if(!saved&&!review){const added=requests.filter(r=>!previousRequests.some(old=>old.id===r.id)&&r.kind===kind&&r.action===action&&matchesRecord(r.payload,payload,kind==='task',!review && action==='update' && r.target_id===targetId ? current : null));if(added.length===1)saved=added[0];}
    if(taskCreate && saved?.status==='approved' && saved.kind==='task' && saved.action==='create' &&
       !previousRequests.some(old=>old.id===saved.id) && matchesRecord(saved.payload,payload,true)){
@@ -155,7 +179,11 @@ export async function runRecord(request, step, envelope,session) {
    if(saved.status!=='rejected'&&!matchesRecord(saved.payload,payload,kind==='task',!review && action==='update' && saved.target_id===targetId ? current : null))fail('SERVER_NOT_CONFIRMED');
   }
   return {data:{record:saved,notice,status:saved.status||'linked'},serverVerified:true};
- }catch(error){error.outcome??=['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';throw error;}
+ }catch(error){
+  const explicitRejection=['PERMISSION_DENIED','VERSION_CONFLICT'].includes(error.code);
+  error.outcome??=(!cancel&&(explicitRejection||error.code==='INVALID_SITE_DATA'))||(!posted&&explicitRejection)?'not_executed':'unconfirmed';
+  throw error;
+ }
 }
 
 async function runProjectTodo(request,step,envelope){
@@ -166,7 +194,7 @@ async function runProjectTodo(request,step,envelope){
   if(!Array.isArray(result?.rows))fail('INVALID_SITE_DATA','待办接口未返回明细');
   return result.rows.filter(row=>row.projectId===p.projectId&&
    (submit?row.step===p.stage:row.step==='quality'&&(row.issue??row.issueKey??row.key)===p.issue));
- };
+};
  const matches=await lookup(), before=matches[0];
  if(matches.length!==1||!equivalent(before,p.before))fail('VERSION_CONFLICT','待办状态已变化或目标不唯一');
  const version=Number(before.latest?.id??0);

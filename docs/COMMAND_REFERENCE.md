@@ -15,6 +15,8 @@ plan.create / plan.batch 新增可选 flowCheck，参见 FLOW_COMPATIBILITY.md�
 
 site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指令保持兼容。复制提示词按需求选择范围。提示词的 plan.batch 子参数使用指向同一命令定义对象的 $ref，以下执行契约仍完整展开。
 
+待验收任务取消：用 `records.submit` 的 `kind: "task"`、`action: "update"`、稳定 `targetId`、最新完整 `before` 和 `payload: {"status":"已取消"}`。只有网站审核账号可以选择 `direct: true`；仅确认直存时，不自动改走送审。否则可按网页普通修改流程明确确认提交申请。待审不代表任务已取消。
+
 ## plan.addOtherAssistant
 
 ```json
@@ -2662,6 +2664,18 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
             "type",
             "subject",
             "owner"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "已取消"
+            }
+          },
+          "required": [
+            "status"
           ],
           "additionalProperties": false
         }

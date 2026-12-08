@@ -15,6 +15,7 @@ export const domains=[...groups].map(([domain,operations])=>({
   inputSchema:object({accountId:text,op:{enum:operations},schema:{type:'boolean'},params:{type:'object'},target:{type:'object'},tabId:{type:'integer',minimum:1}},['op'])
 }));
 domains.find(tool=>tool.name==='mdy_review').description+=' 网页计划图「提交并自动审核」选 review.submit；预览后须明确确认，再用 mdy_batch（allowReview:true）提交同一预览。不要追加 review.approve。';
+domains.find(tool=>tool.name==='mdy_records').description+=' 待验收任务取消用 records.submit：kind=task、action=update、稳定 targetId、最新完整 before、payload={status:"已取消"}。网站审核账号可预览 direct:true；普通修改申请须明确确认并用 allowReview:true，不自动改走送审。';
 export function domainRequest(tool,args){
   const operations=tool.inputSchema.properties.op.enum;
   if(!operations.includes(args.op))throw Error('操作与模块不符');
