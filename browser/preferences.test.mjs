@@ -190,6 +190,8 @@ test('MCP stdio 实际列出本机契约并兼容旧调用，不允许任何网�
   for(const rules of [init.instructions,JSON.parse(accountRules.content[0].text).join(' '),JSON.parse(overview.content[0].text).accounts.join(' ')]){
     assert.match(rules,/官网核验的登录身份.*账号授权范围.*具体对象与操作的权限/);
     assert.match(rules,/保存登录不等于委托/);
+    assert.match(rules,/无需用户输入账号名或 accountId.*唯一获授权并经官网核验.*只问一次/);
+    assert.match(rules,/已明确选定账号.*身份、连接范围和操作权限均符合.*不另问「是否已获授权」/);
     assert.match(rules,/只读操作无需另外确认.*写入按现有流程预览并确认一次/);
     assert.match(rules,/权限拒绝或未知时停下.*不自动换号/);
     assert.match(rules,/待审只查原申请/);

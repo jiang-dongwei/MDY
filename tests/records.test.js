@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {matchesRecord} from '../extension/records.js';
 import {ApiAdapter} from '../extension/api.js';
 import {McpGate} from '../extension/mcp-policy.js';
+import {multi} from '../browser/modules/multi.mjs';
+import {domainRequest,domains} from '../browser/modules/domains.mjs';
 import {integrated,site,envelope} from './v25-helpers.js';
 
 function fixture(){
@@ -32,6 +34,36 @@ function fixture(){
  return {web,gate,system,meta,requests,tasks,projects,posts,command,api:new ApiAdapter(web.request),set alter(v){alter=v;},set reject(v){reject=v;}};
 }
 const payload={projectGroupName:'测试项目群',kind:'internal',referenceNumber:'JH-QA',shortName:'QA',owner:'USER_A'};
+test('explicit reviewer uses its own scope, preview and confirmation without falling back to the default account',async()=>{
+ for(const scenario of ['allowed','outside_scope','identity_changed','site_denied']){
+  const a=fixture(),b=fixture(),review=b;
+  const row={id:'R',kind:'project',action:'create',status:'pending',payload,canReview:true};
+  review.requests.push(row);review.meta.reviewer=true;
+  const request=domainRequest(domains.find(t=>t.name==='mdy_records'),{accountId:'b',op:'records.review',params:{requestId:'R',before:structuredClone(row),decision:'approve',payload}});
+  assert.equal(request.wire,'xutu_preview');
+  const preview=await review.gate.handle({kind:'preview',id:'p',command:request.args.command});
+  assert.equal(preview.result.status,'success');assert.equal(b.posts.length,0);
+  if(scenario==='identity_changed')b.web.actor='OTHER';
+  if(scenario==='site_denied'){row.canReview=false;b.meta.reviewer=false;}
+  const routes=[];
+  const resolve=id=>{
+   routes.push(id);
+   if(scenario==='outside_scope'&&id==='b')throw Error('scope');
+   return id==='b'?b:a;
+  };
+  const args={items:[{accountId:'b',previewJobId:'p'}],approval:'1',allowReview:true};
+  const run=()=>multi(args,resolve,{load:async cfg=>{assert.equal(cfg,b);return preview;},execute:async(cfg,_p,options)=>{
+   assert.equal(cfg,b);assert.equal(options.approval,'1');
+   try{const result=await cfg.gate.handle({kind:'execute',previewJobId:'p',approval:options.approval});return {status:result.status};}
+   catch(error){return {status:'not_executed',reason:error.code};}
+  }});
+  if(scenario==='outside_scope')await assert.rejects(run(),/scope/);
+  else{const result=await run();assert.equal(result.groups.saved.length,scenario==='allowed'?1:0);}
+  assert.ok(routes.length&&routes.every(id=>id==='b'));
+  assert.equal(a.posts.length,0);assert.equal(b.posts.length,scenario==='allowed'?1:0);
+ }
+});
+
 test('MCP new project remains pending, reads back and request replay does not write twice',async()=>{
  const f=fixture(),c=f.command('records.submit',{kind:'project',action:'create',payload});
  const preview=await f.gate.handle({kind:'preview',id:'preview',command:c});

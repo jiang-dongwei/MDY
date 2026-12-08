@@ -10,7 +10,7 @@ import {preferenceTool,preferences,readPreferences} from './preferences.mjs';
 import {reservations} from './write-reservations.mjs';
 import {apiCatalog,apiCatalogTool,catalogPeriod} from './api-catalog.mjs';
 import {parallelReads,parallelReadTool} from './parallel-reads.mjs';
-import {actingAccount,actingRules,permissionRules,nextStepRules} from './acting-account.mjs';
+import {actingAccount,actingRules,permissionRules,nextStepRules,accountSelectionRules} from './acting-account.mjs';
 const ledger=reservations();
 const scoped={accountId:text};
 const tools=[
@@ -126,7 +126,7 @@ export async function serve(id,{catalog=apiCatalog}={}){
     let q;try{
       q=JSON.parse(line);if(q.id===undefined)continue;
       let result;
-      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:[confirmation,actingRules,permissionRules,nextStepRules,'通用工作规则只读。个人偏好可调整操作习惯，不改变账号、确认或权限边界。当前个人偏好：'+(await readPreferences()).text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。切换账号、更新或重启先读 mdy_workflow 的 accounts 和 browser 主题；核对每个 accountId 的 verified、username、actor 和 browserVersion。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。操作结果、失败与待审核状态直接在当前对话说明。'].join(' ')};
+      if(q.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:true}},serverInfo:{name:'mdy-workspace',version:settings.version},instructions:[confirmation,actingRules,accountSelectionRules,permissionRules,nextStepRules,'通用工作规则只读。个人偏好可调整操作习惯，不改变账号、确认或权限边界。当前个人偏好：'+(await readPreferences()).text+'。新会话先调用 mdy_workflow；排期与待办读取对应主题，制图先读取 drawing。切换账号、更新或重启先读 mdy_workflow 的 accounts 和 browser 主题；核对每个 accountId 的 verified、username、actor 和 browserVersion。业务模块按 op 提供参数说明；写入先展示预览，使用 mdy_batch 确认，逐账号核对。操作结果、失败与待审核状态直接在当前对话说明。'].join(' ')};
       else if(q.method==='tools/list')result={tools};
       else if(q.method==='ping')result={};
       else if(q.method==='tools/call'){
