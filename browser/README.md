@@ -59,4 +59,6 @@ Windows x64 完整安装包内置 Chromium 和 Node。首次安装会生成固�
 可用 `node --test browser/*.test.mjs` 运行浏览器单元测试，再用本版本的 Electron 可执行文件运行 `electron.exe browser/downloads-smoke.mjs`。下载冒烟测试只使用本地模拟网页与隐藏窗口，用测试目录模拟用户在保存对话框里选择的位置，不打开系统文件夹。
 
 在 Windows 运行 python browser/build.py --terminal <终端便携包目录>。需要 Python 3.11+ 和 .NET Framework 4.8。可通过 --engine <官方 Electron 压缩包> 使用本地引擎缓存。
-发布完成并核对安装包摘要后，通过 GitHub Releases API 获取正式版的 tag_name、body 和 assets，保存到 main 的 browser/distribution/release.json。客户端同时核对该清单及两个发布接口，按最高兼容正式版本更新。
+发布完成并核对安装包摘要后，通过 GitHub Releases API 获取正式版的 tag_name、body 和 assets，保存到 main 的 browser/distribution/release.json。客户端同时核对该清单及两个发布接口，选择已找到的最高兼容正式版本。若公开 API 列表不可用且未找到新版，新客户端会用新的缓存键重试一次清单；仍未找到时提示无法确认，不显示「已是最新版」。
+
+发布验收请匿名检查旧客户端使用的原始 `https://raw.githubusercontent.com/jiang-dongwei/MDY/main/browser/distribution/release.json`（无查询参数），确认是本次正式版本，并核对该标签下组件与安装包的长度和 SHA-256。带查询参数的地址返回新版不能证明旧客户端已读到新版；遇到 CDN 缓存或 API 403/429 时检查实际响应，不能承诺所有网络立即生效。必要时从 [MDY 官方发布页](https://github.com/jiang-dongwei/MDY/releases)选择对应的浏览器正式版，并在核对发布资产摘要后使用完整安装包。

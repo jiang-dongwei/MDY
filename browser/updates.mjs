@@ -13,7 +13,7 @@ export function newer(a,b) {
 export function choose(releases,current) {
   let best=null;
   for(const release of releases) {
-    if(release.draft||release.prerelease||!release.tag_name?.startsWith(settings.tagPrefix))continue;
+    if(!release||release.draft||release.prerelease||typeof release.tag_name!=='string'||!release.tag_name.startsWith(settings.tagPrefix))continue;
     const version=release.tag_name.slice(settings.tagPrefix.length);
     if(!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)||newer(version,current)<=0||(best&&newer(version,best.version)<=0))continue;
     const names=['MDY-Components-'+version+'-electron-'+settings.electronVersion+'-node-'+settings.nodeSha256.slice(0,12)+'-win-x64.exe',settings.assetPrefix+version+'-win-x64.exe'];
@@ -35,25 +35,36 @@ export function choose(releases,current) {
 }
 export async function checkUpdates(current=settings.version,fetcher=fetch) {
   const base='https://api.github.com/repos/'+repo+'/releases';
+  const manifest='https://raw.githubusercontent.com/'+repo+'/main/browser/distribution/release.json';
   async function readRelease(url){
     const res=await fetcher(url,{headers:{Accept:'application/vnd.github+json','User-Agent':'MDY-Plan-Browser'},cache:'no-store',signal:AbortSignal.timeout(15000),redirect:'error'});
     if(!res.ok)throw Error('更新检查失败（GitHub '+res.status+'）');
     return res.json();
   }
+  async function readManifest(url){
+    const row=await readRelease(url);
+    if(!choose([row],'0.0.0'))throw Error('更新清单无效');
+    return choose([row],current);
+  }
   const results=await Promise.allSettled([
     readRelease(base+'/latest').then(row=>choose([row],current)),
     scanPages(),
-    readRelease('https://raw.githubusercontent.com/'+repo+'/main/browser/distribution/release.json').then(row=>{
-      if(!choose([row],'0.0.0'))throw Error('更新清单无效');
-      return choose([row],current);
-    })
+    readManifest(manifest)
   ]);
   const updates=results.filter(r=>r.status==='fulfilled'&&r.value).map(r=>r.value);
   if(updates.length)return updates.reduce((a,b)=>newer(b.version,a.version)>0?b:a);
-  if(results[2].status==='fulfilled')return null;
-  const failed=results.find(r=>r.status==='rejected');
-  if(failed)throw failed.reason;
-  return null;
+  const [,scan]=results;
+  if(scan.status==='fulfilled')return null;
+
+  // The shared raw/main URL can be stale even with cache:no-store, and /latest
+  // may be a non-browser release. Try a fresh cache key once; without a complete
+  // scan, no newer candidate is not proof that this installation is current.
+  try{
+    const found=await readManifest(manifest+'?mdy-refresh='+randomUUID());
+    if(found)return found;
+  }catch{}
+  const status=/^更新检查失败（GitHub (\d{3})）$/.exec(scan.reason?.message)?.[1];
+  throw Error('暂时无法确认最新浏览器版本'+(status?'（GitHub HTTP '+status+'）':'')+'，请稍后重试或查看官方发布页。');
 
   async function scanPages(){
     let best=null;

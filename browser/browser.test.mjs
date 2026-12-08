@@ -22,6 +22,41 @@ test('浏览器使用同一仓库的独立正式发布，跨页、数字版本�
   assert.equal((await checkUpdates('0.9.7',async url=>url.endsWith('release.json')?Response.json(release('0.9.9')):new Response('',{status:403}))).version,'0.9.9');
   await assert.rejects(checkUpdates('1.0.0',async()=>new Response('',{status:403})),/403/);
 });
+test('API 限流且旧清单缓存落后时，使用一次新缓存键确认有可安装新版',async()=>{
+  const sources=[];
+  const candidate=await checkUpdates('0.9.17',async (url,options)=>{
+    sources.push(url);
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.redirect,'error');
+    assert.ok(!Object.hasOwn(options.headers,'Authorization'));
+    const source=new URL(url);
+    if(source.hostname==='api.github.com')return new Response('',{status:403});
+    assert.equal(source.origin,'https://raw.githubusercontent.com');
+    assert.equal(source.pathname,'/jiang-dongwei/MDY/main/browser/distribution/release.json');
+    return Response.json(release(source.searchParams.has('mdy-refresh')?'0.9.18':'0.9.17'));
+  });
+  assert.equal(candidate.version,'0.9.18');
+  assert.equal(sources.length,4);
+});
+test('不完整的发布列表和未发现新版的清单不能证明已是最新版',async()=>{
+  for(const manifest of [release('0.9.16'),release('0.9.17'),null]){
+    let requests=0;
+    await assert.rejects(checkUpdates('0.9.17',async url=>{
+      requests++;
+      if(url.endsWith('/latest'))return Response.json({tag_name:'v5.4.0'});
+      if(url.includes('?per_page='))return new Response('',{status:429});
+      return Response.json(manifest);
+    }),/暂时无法确认.*HTTP 429/);
+    assert.equal(requests,4);
+  }
+  let requests=0;
+  assert.equal(await checkUpdates('0.9.17',async url=>{
+    requests++;
+    if(url.includes('?per_page='))return Response.json([release('0.9.17')]);
+    return new Response('',{status:403});
+  }),null);
+  assert.equal(requests,3);
+});
 test('安装包的大小、发布位置和 SHA-256 同时匹配',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'mdy-update-'));
   const item=choose([release('1.0.1')],'1.0.0');
