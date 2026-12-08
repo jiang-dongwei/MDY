@@ -1,7 +1,7 @@
 import {aiInstructions} from '../../extension/ai-brief.js';
 import {websiteGuide} from '../../extension/website-guide.js';
 import {object} from './domains.mjs';
-import {actingRules} from './acting-account.mjs';
+import {actingRules,nextStepRules} from './acting-account.mjs';
 
 export const confirmation='需要选择或确认时，用简短数字菜单说明动作、对象与影响。只有一个待选动作也支持回复 1。单独数字只对应本聊天最近一组尚未回答的选项。目标、账号、版本、影响或预览有效性变化时重新预览确认。已明确授权的同一项工作不重复询问。写入只使用用户实际确认过的预览；数字不能作为跨会话授权。';
 const scheduling=[
@@ -26,6 +26,7 @@ const batch=[
 ];
 const accounts=[
   actingRules,
+  nextStepRules,
   '使用 mdy_acting_account 核验执行账号；需选择时用 mdy_accounts 查看会话状态后列出简短选项。只有站点在当前授权范围内明确返回审批人时才引用其信息；不代替审批人执行。',
   '先运行 mdy_accounts。按 accountId 匹配保存的 expectedUsername、服务器 username 和显示姓名 actor，verified 为 true 后再读取业务。多个账号分别核对，重名只按登录账号辨认。',
   '已保存账号可在账号面板切换，或用该 accountId 调用 mdy_login 并读回原 jobId。未切换成功、身份不符或需要本人验证时暂停该账号的业务操作。切换后用 mdy_site 的 site.session 只读复核；批量操作按账号分别预览并回读。'

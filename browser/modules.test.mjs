@@ -97,11 +97,12 @@ test('pending/unknown block only dependency or account uncertainty; deterministi
  const result=await multi({items,approval:'本次确认'},id=>{if(id==='x')throw Object.assign(Error('offline'),{code:'ENOENT'});return id;},{
   load:async(_cfg,id)=>preview(id,id==='same'?'one':id),
   execute:async(_cfg,p)=>({status:{one:'pending',independent:'not_executed',slow:'dispatched',success:'success'}[p.previewJobId],
-    ...(p.previewJobId==='one'?{jobId:'original-job',result:{steps:[{data:{requestId:'application'}}]}}:{})})
+    ...(p.previewJobId==='one'?{jobId:'original-job',result:{steps:[{data:{requestId:'application',reviewer:'Fixture reviewer'}}]}}:{})})
  });
  assert.deepEqual(result.results.map(r=>r.status),['pending','blocked','not_executed','dispatched','blocked','success','interrupted']);
  assert.deepEqual(result.unprocessed,[items[1],items[4]]);
  assert.deepEqual(result.groups.pending.map(r=>[r.jobId,r.requestId,r.applicationId,r.targetId]),[['original-job','req-one','application','one']]);
+ assert.equal(result.groups.pending[0].reviewer,'Fixture reviewer');assert.match(result.groups.pending[0].next,/勿重提/);
  assert.deepEqual(result.groups.uncertain.map(r=>r.previewJobId),['slow']);
 });
 test('connection change blocks before dispatch; an exception after dispatch retains original IDs and stops same-account writes',async()=>{
