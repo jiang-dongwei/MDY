@@ -14,6 +14,7 @@ export const domains=[...groups].map(([domain,operations])=>({
   name:'mdy_'+domain,description:domain+' 模块。只读操作直接读取，变更返回预览。schema=true 可查看操作参数。',
   inputSchema:object({accountId:text,op:{enum:operations},schema:{type:'boolean'},params:{type:'object'},target:{type:'object'},tabId:{type:'integer',minimum:1}},['op'])
 }));
+domains.find(tool=>tool.name==='mdy_review').description+=' 网页计划图「提交并自动审核」选 review.submit；预览后须明确确认，再用 mdy_batch（allowReview:true）提交同一预览。不要追加 review.approve。';
 export function domainRequest(tool,args){
   const operations=tool.inputSchema.properties.op.enum;
   if(!operations.includes(args.op))throw Error('操作与模块不符');
