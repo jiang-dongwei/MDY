@@ -46,12 +46,15 @@ export async function loadPreviewBatch(cfg,ids,deadline,invoke=call){
     return rows;
   }
 }
-export async function executePreview(cfg,preview,{approval,allowReview=false,deadline=Date.now()+8500,invoke=call,executionId=randomUUID(),wait=false}={}){
+export async function executePreview(cfg,preview,{approval,allowReview=false,allowUnclassified=false,deadline=Date.now()+8500,invoke=call,executionId=randomUUID(),wait=false}={}){
   const id=preview.previewJobId,requestId=preview.command?.requestId;
   const base={preview:id,requestId};
   if(preview?.result?.steps?.[0]?.data?.permission?.decision==='denied')return {...base,status:'skipped',reason:'网站预览显示当前账号无此权限；未发送执行'};
-  if(!allowReview&&!direct(preview))return {...base,status:'skipped',reason:preview?.command?.steps?.[0]?.op==='review.submit'?'这项是「提交并自动审核」，不是直存；本次明确确认后用 allowReview:true 执行同一预览':
-    preview?.result?.steps?.[0]?.data?.permission?.decision==='review'?'这项可能需要审核，不是直存；明确确认提交申请后，用 allowReview:true 执行同一预览。':'该预览无法确认可直接保存'};
+  const op=preview?.command?.steps?.[0]?.op,decision=preview?.result?.steps?.[0]?.data?.permission?.decision;
+  const review=op?.startsWith('review.')||op==='records.review'||op==='records.submit'&&preview.command.steps[0].params?.direct!==true||decision==='review';
+  if(preview?.result?.status!=='success'||preview?.command?.steps?.length!==1)return {...base,status:'skipped',reason:'预览未成功或目标不唯一；未发送执行'};
+  if(!direct(preview)&&!(review?allowReview:allowReview||allowUnclassified))return {...base,status:'skipped',reason:op==='review.submit'?'这项是「提交并自动审核」，不是直存；本次明确确认后用 allowReview:true 执行同一预览':
+    review?'这项属于审核流程；明确确认该动作后，用 allowReview:true 执行同一预览。':'无法预判保存方式；仅在用户已明确接受可能审核时，用 allowUnclassified:true 执行同一预览。不送审时勿用。'};
   if(Date.now()>=deadline)return {...base,status:'not_started',reason:'本次等待预算已用完，未发送此执行请求'};
   let jobId=executionId,ticketStatus;
   try{

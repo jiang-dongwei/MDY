@@ -8,7 +8,7 @@ const parallelism=3,budgetMs=8500;
 const identityFields={accountId:text,previewJobId:text};
 const identityRequired=['accountId','previewJobId'];
 export const multiTool={name:'mdy_batch',description:'一次确认后按账号批量处理已展示的预览。同一账号和同一目标严格保序，最多三个独立账号同时。dependsOn 仅引用本批前面的预览；依赖未生效则未派发。默认仅执行已证实可直存项；送审另行确认。保留原 jobId/requestId，不重发。',
-  inputSchema:object({items:{type:'array',minItems:1,maxItems:30,items:object({...identityFields,dependsOn:{type:'array',maxItems:29,items:object(identityFields,identityRequired)}},identityRequired)},approval:text,allowReview:{type:'boolean'}},['items','approval'])};
+  inputSchema:object({items:{type:'array',minItems:1,maxItems:30,items:object({...identityFields,dependsOn:{type:'array',maxItems:29,items:object(identityFields,identityRequired)}},identityRequired)},approval:text,allowReview:{type:'boolean'},allowUnclassified:{type:'boolean',description:'仅在本次明确接受无法预判的保存方式（可能待审）时启用；不授权明确的送审或审核动作。'}},['items','approval'])};
 
 // Use authoritative IDs in the stored preview, never a caller-provided scheduling key.
 // Node links also read the plan's node definitions; project/task links can change that basis.
@@ -47,7 +47,7 @@ const dependencyMet=status=>['success','no_change'].includes(status);
 
 export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loadBatch,execute=executePreview,ms=budgetMs,ledger,readReceipt=call}={}){
   if(!Array.isArray(args.items)||!args.items.length||args.items.length>30||typeof args.approval!=='string'||!args.approval.trim()||
-    (args.allowReview!==undefined&&typeof args.allowReview!=='boolean'))throw Error('需要 1 至 30 条预览和本次确认');
+    (args.allowReview!==undefined&&typeof args.allowReview!=='boolean')||(args.allowUnclassified!==undefined&&typeof args.allowUnclassified!=='boolean'))throw Error('需要 1 至 30 条预览和本次确认');
   const seen=new Map(),accounts=new Map(),rows=[];
   for(const item of args.items){
     const key=itemKey(item);
@@ -130,7 +130,7 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
         }
         catch(error){return {status:'not_started',reason:error.message};}
         if(blocked)return {status:'blocked',...(blocked.accountId===accountId?{blockedBy:{jobId:blocked.jobId,requestId:blocked.requestId}}:{}),reason:'此目标或账号还有未核对的工作区写入；未发送本项。请用原 jobId 核对回执，不要重发。'};
-        const result=await execute(cfg,row.preview,{approval:args.approval,allowReview:args.allowReview??false,deadline,executionId,wait:true});
+        const result=await execute(cfg,row.preview,{approval:args.approval,allowReview:args.allowReview??false,allowUnclassified:args.allowUnclassified??false,deadline,executionId,wait:true});
         if(useLedger){
           try{
             if(['success','no_change','skipped','not_started','not_executed','interrupted','pending'].includes(result.status))useLedger.release(accountId,executionId);
