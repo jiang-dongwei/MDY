@@ -131,16 +131,27 @@ test('a date-only edit preserves the exact stored title in preview, submission a
  assert.equal(renamed.data.after.payload.title,'硬件_NEW_NAME');
 });
 
-function cancelFixture(reviewer){
+function cancelFixture(reviewer,restore=false){
  const f=fixture();f.meta.reviewer=reviewer;f.meta.statuses.push('待验收','已取消');
- const before={id:'T',projectId:'P',owner:'USER_A',type:'硬件',subject:'QUAL',title:'硬件-QUAL',status:'待验收',
+ const before={id:'T',projectId:'P',owner:'USER_A',type:'硬件',subject:'QUAL',title:'硬件-QUAL',status:restore?'已取消':'待验收',
   targetDate:'2026-12-12',completedAt:'',boardName:'Board',boardSource:'customer',wxNumber:'WX1',note:'Keep'};
  f.tasks.push(structuredClone(before));
- const command=f.command('records.submit',{kind:'task',action:'update',targetId:before.id,before,payload:{status:'已取消'},direct:reviewer});
+ const command=f.command('records.submit',{kind:'task',action:'update',targetId:before.id,before,payload:{status:restore?'待验收':'已取消'},direct:reviewer});
  const preview=()=>f.gate.handle({kind:'preview',id:'cancel',command});
  const run=()=>f.gate.handle({kind:'execute',previewJobId:'cancel',approval:'1'});
  return {...f,command,preview,run,enableReadback:()=>{f.applyTaskUpdate=true;}};
 }
+
+test('restoration uses the original preview, distinguishes direct and review, and refuses a competing request',async()=>{
+ for(const reviewer of [true,false]){
+  const f=cancelFixture(reviewer,true);f.enableReadback();const preview=await f.preview();
+  assert.equal(preview.result.status,'success');assert.equal(direct(preview),reviewer);assert.equal(f.posts.length,0);
+  assert.equal(writeStatus(await f.run()),reviewer?'success':'pending');assert.equal(f.posts.length,1);
+  assert.equal(f.tasks[0].status,reviewer?'待验收':'已取消');
+ }
+ const f=cancelFixture(true,true);await f.preview();f.requests.push({id:'other',kind:'task',status:'pending',action:'nodes',target_id:'T'});
+ assert.equal(writeStatus(await f.run()),'not_executed');assert.equal(f.posts.length,0);
+});
 
 test('waiting-acceptance cancellation uses the reviewer record edit and verifies the actual task',async()=>{
  const f=cancelFixture(true);f.enableReadback();

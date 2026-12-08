@@ -217,6 +217,46 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## plan.addOtherAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "assistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "assistant"
+  ],
+  "additionalProperties": false
+}
+```
+
+## plan.setBusinessAssistant
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "expectedBusiness": {
+      "type": "string"
+    },
+    "businessAssistant": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "expectedBusiness",
+    "businessAssistant"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## plan.create
 
 ```json
@@ -2415,6 +2455,16 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
         "additionalProperties": false
       }
     },
+    "removeNodeIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "before": {
       "type": "object"
     }
@@ -2671,7 +2721,10 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
           "type": "object",
           "properties": {
             "status": {
-              "const": "已取消"
+              "enum": [
+                "已取消",
+                "待验收"
+              ]
             }
           },
           "required": [

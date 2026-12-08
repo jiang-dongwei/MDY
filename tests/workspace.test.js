@@ -35,3 +35,23 @@ test('node association refuses a changed project plan before posting',async()=>{
  const request=async(path,method)=>{assert(!method);if(path.endsWith('/meta'))return {canAssociate:true};if(path.endsWith('/tasks'))return [task];return {planId:'other',nodes:[]}};
  await assert.rejects(runRecord(request,{op:'records.linkNode',params:{before:task,taskId:'T',nodeId:'1',planId:'old'}},{mode:'execute'}),/项目关联计划已变化/);
 });
+
+test('removeNodeIds preserves unrelated associations, key flags and graph nodes',async()=>{
+ const task={id:'T',projectId:'P',status:'待验收',canSelectNodes:true,nodeSelectionNeedsReview:false,projectNodeLinks:[{id:6,isKey:false},{id:8,isKey:true},{id:22,isKey:true},{id:33,isKey:false}]};
+ const graph={planId:'G',nodes:task.projectNodeLinks.map(({id})=>({id}))};
+ const step={id:'unlink',op:'records.linkNode',params:{taskId:'T',planId:'G',before:structuredClone(task),removeNodeIds:['6','22','33']}};
+ const posts=[];let pending=false;
+ const request=async(url,method,body)=>{
+  if(url.endsWith('/meta'))return {};
+  if(url.endsWith('/tasks'))return [structuredClone(task)];
+  if(url.endsWith('/requests'))return pending?[{kind:'task',targetId:'T',action:'update',status:'pending'}]:[];
+  if(url.endsWith('/nodes'))return structuredClone(graph);
+  assert.equal(url,'/api/records/tasks/T/project-node');assert.equal(method,'POST');posts.push(body);
+  task.projectNodeLinks=body.nodeLinks.map(n=>({id:Number(n.nodeId),isKey:n.isKey}));return {};
+ };
+ validateStep(step);
+ const preview=await runRecord(request,step,{mode:'preview'});assert.deepEqual(preview.data.removed.map(n=>n.nodeId),['6','22','33']);assert.equal(posts.length,0);
+ pending=true;await assert.rejects(runRecord(request,step,{mode:'execute'}),{code:'VERSION_CONFLICT'});assert.equal(posts.length,0);pending=false;
+ assert.equal((await runRecord(request,step,{mode:'execute'})).serverVerified,true);
+ assert.deepEqual(posts,[{nodeLinks:[{nodeId:'8',isKey:true}]}]);assert.equal(graph.nodes.length,4);
+});

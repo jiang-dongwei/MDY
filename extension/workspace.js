@@ -46,7 +46,7 @@ export const workspaceReads = Object.fromEntries(Object.entries(routes).map(([op
 export const workspaceSchemas = Object.fromEntries(Object.entries(routes).map(([op,[,fields,required]])=>[op,contract(fields,required)]));
 workspaceSchemas['records.projectCodex']={...workspaceSchemas['records.projectCodex'],oneOf:[contract(codexList),contract({page,id},['id'])]};
 workspaceSchemas['records.claimNumber']=contract({kind,title:id},['kind','title']);
-workspaceSchemas['records.linkNode']=contract({taskId:id,planId:id,nodeId:text,nodeLinks:{type:'array',items:contract({nodeId:id,isKey:{type:'boolean'}},['nodeId','isKey'])},before:{type:'object'}},['taskId','planId','before']);
+workspaceSchemas['records.linkNode']=contract({taskId:id,planId:id,nodeId:text,nodeLinks:{type:'array',items:contract({nodeId:id,isKey:{type:'boolean'}},['nodeId','isKey'])},removeNodeIds:{type:'array',minItems:1,maxItems:100,uniqueItems:true,items:id},before:{type:'object'}},['taskId','planId','before']);
 
 workspaceSchemas['records.submitProjectStage']=contract({
   projectId:id,stage:{enum:['tasks','keys','plan']},version:{type:'integer',minimum:0},before:{type:'object'}
