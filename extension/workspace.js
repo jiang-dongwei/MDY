@@ -18,6 +18,7 @@ const recordList = {...listing,...grid,planFilter:{enum:['','linked','unlinked']
 const summaryField = {enum:['created','updated','completed']};
 const reviewFields = {kind:{enum:['','project','task']},status:{enum:['','pending','approved','rejected']}};
 const boardList = {...pagination,kind:text,q:text};
+const codexList = {page,q:text,...grid};
 export const commissionRead='records.commissionSummary';
 
 const routes = {
@@ -32,8 +33,9 @@ const routes = {
   'records.listSummary':['/api/records/list-summary',{}],
   'records.overdue':['/api/work-tasks/overdue-summary',{...dates,projectKind:projectKinds}],
   'records.requestPage':['/api/records/requests',{...pagination,q:text,...reviewFields}],
+  'records.projectSubmissionPage':['/api/records/project-todos',{page,...grid}],
   'records.boardPage':['/api/boards',boardList],
-  'records.projectCodex':['/api/records/project-codex',{page,id,q:text,...grid}],
+  'records.projectCodex':['/api/records/project-codex',{id,...codexList}],
   [commissionRead]:['/api/commissions',{projectId:{...id,pattern:'^(?!(?:my-tasks|review-queue)$)[A-Za-z0-9_-]+$'}},['projectId']],
   'records.claims':['/api/number-claims',{kind,page,size}],
   'records.availableNumbers':['/api/number-claims/options',{kind},['kind']],
@@ -41,6 +43,7 @@ const routes = {
 };
 export const workspaceReads = Object.fromEntries(Object.entries(routes).map(([op,[url]])=>[op,url]));
 export const workspaceSchemas = Object.fromEntries(Object.entries(routes).map(([op,[,fields,required]])=>[op,contract(fields,required)]));
+workspaceSchemas['records.projectCodex']={...workspaceSchemas['records.projectCodex'],oneOf:[contract(codexList),contract({page,id},['id'])]};
 workspaceSchemas['records.claimNumber']=contract({kind,title:id},['kind','title']);
 workspaceSchemas['records.linkNode']=contract({taskId:id,planId:id,nodeId:text,nodeLinks:{type:'array',items:contract({nodeId:id,isKey:{type:'boolean'}},['nodeId','isKey'])},before:{type:'object'}},['taskId','planId','before']);
 
@@ -58,7 +61,9 @@ export function workspacePath(op,params={}) {
   if(op==='records.requestPage'||op==='records.boardPage')return url; // Website loads its visible list before filtering.
   const query=new URLSearchParams();
   if(op.endsWith('Page')||op==='records.claims'){
-    query.set('page',params.page??1);query.set('size',params.size??50);
+    query.set('page',params.page??1);
+    if(op==='records.projectSubmissionPage')query.set('reviewOnly','1');
+    else query.set('size',params.size??50);
   }else if(op==='records.projectCodex')query.set('page',params.page??1);
   else if(op==='records.projectTodos'&&Object.keys(params).length){
     query.set('page',params.page??1);query.set('size',params.size??100);

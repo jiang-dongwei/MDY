@@ -59,7 +59,9 @@ function commissionSummary(data,projectId){
           ...(item.key==='lead'?{}:{keyNode:stage.evidence||node?.name||stage.node||null}),
           ...(customer?{collectionThreshold:stage.threshold,collectionThresholdUnit:stage.mode==='amount'?'fen':'sales_basis_points'}:{})};
       });
-      return {key:item.key,label:item.label,owner:item.owner,total:item.total,regular,retention,installments};
+      return {key:item.key,label:item.label,owner:item.owner,total:item.total,regular,retention,installments,
+        ...(customer&&amount(item.rate)?{grossProfitRateBasisPoints:item.rate}:{}),
+        ...(amount(item.prior)&&item.prior>0?{historicallyPaid:item.prior}:{})};
     });
     return {id:version.id,status:version.status,itemCount:items.length,total:items.reduce((n,item)=>n+item.total,0),
       retention:items.reduce((n,item)=>n+item.retention,0),items};
@@ -85,7 +87,7 @@ export async function readWorkspace(request,op,params,session){
   if(op==='records.boardPage')return boardPage(data,params);
   if(op==='records.projectCodex'&&params.id){
     requireData(Array.isArray(data?.items),'站点未返回该项目的 Codex 明细');
-  }else if((op==='records.projectTodos'&&Object.keys(params).length)||['records.projectPage','records.taskPage','records.planPage','records.workPage','records.projectCodex'].includes(op)){
+  }else if((op==='records.projectTodos'&&Object.keys(params).length)||['records.projectPage','records.taskPage','records.planPage','records.workPage','records.projectCodex','records.projectSubmissionPage'].includes(op)){
     requireData(Array.isArray(data?.items)&&Number.isSafeInteger(data.total)&&data.total>=0&&
       Number.isSafeInteger(data.page)&&data.page>0&&Number.isSafeInteger(data.pageSize??data.size)&&(data.pageSize??data.size)>0,
       '站点没有返回该查询的分页结果；不能用旧的无分页列表推算筛选结果');

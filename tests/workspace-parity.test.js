@@ -7,6 +7,7 @@ import {Executor} from '../extension/core.js';
 import {McpGate,checked} from '../extension/mcp-policy.js';
 import {workspacePath} from '../extension/workspace.js';
 import {readBatchRequest} from '../browser/modules/domains.mjs';
+import {workflow,workflowTool} from '../browser/modules/workflow.mjs';
 import {envelope,memory} from './v25-helpers.js';
 
 const session={actor:'TEST_USER',username:'fixture'};
@@ -42,7 +43,7 @@ test('server grids send original column keys and use server order, full-filter t
     assert.equal((await read(api,op,{columns:{},columnSort:''})).total,4);
     assert.equal((await read(api,op,{...params,columnSort:'2:asc'})).items[0].id,'A');
   }
-  for(const params of [{columns:[]},{columns:'{}'},{columns:{owner:['A']}},{columns:{'01':['A']}},
+  for(const params of [{urgent:true},{columns:[]},{columns:'{}'},{columns:{owner:['A']}},{columns:{'01':['A']}},
     {columns:{2:[true]}},{columns:{2:['A','A']}},{columnSort:'2:reverse'},{columnSort:'2:asc&size=1'}])
     assert.throws(()=>checked(envelope([step('records.taskPage',params)])),{code:'INVALID_SCHEMA'});
   for(const [op,params] of [['records.taskPage',{projectId:'Q&admin=1'}],['records.projectPage',{planFilter:'linked',coverage2:'active',statsGroup:'fixture'}],
@@ -103,24 +104,62 @@ test('review and board paging apply to the visible list with website search fiel
   assert.equal(boards.categories.CO,'核心板');
 });
 
+test('submission review grid has its own fixed, paged server query and preserves server totals',async()=>{
+  const calls=[];
+  const api=fixture(url=>{
+    calls.push(url.pathname);
+    assert.equal(url.pathname,'/api/records/project-todos');
+    const q=url.searchParams;
+    assert.equal(q.get('reviewOnly'),'1');
+    for(const key of ['size','projectNumber','pendingOnly'])assert.equal(q.get(key),null);
+    const page=Number(q.get('page'));
+    if(page===2){
+      assert.deepEqual(JSON.parse(q.get('columns')),{1:['keys','tasks'],4:['active']});
+      assert.equal(q.get('columnSort'),'3:desc');
+    }else{
+      assert.equal(page,1);assert.equal(q.get('columns'),null);assert.equal(q.get('columnSort'),null);
+    }
+    return {items:[{projectId:'P',step:'keys',latest:{status:'approved',actor:'TEST_USER'}}],page,pageSize:100,
+      total:page===2?103:220,facets:{1:['keys','tasks','plan']},sums:{}};
+  });
+  const op='records.projectSubmissionPage',params={page:2,columns:{1:['keys','tasks'],4:['active']},columnSort:'3:desc'};
+  const gate=new McpGate(c=>new Executor(memory(),(s,e)=>api.run(s,e)).run(c),async()=>session);
+  const response=await gate.handle({kind:'read',command:readBatchRequest({items:[{op,params}]})});
+  assert.deepEqual(response.steps[0].data,{items:[{projectId:'P',step:'keys',latest:{status:'approved',actor:'TEST_USER'}}],page:2,pageSize:100,
+    total:103,facets:{1:['keys','tasks','plan']},sums:{}});
+  assert.equal((await read(api,op,{columns:{},columnSort:''})).total,220);
+  assert.equal(calls.length,2);
+  for(const params of [{reviewOnly:false},{projectNumber:'P'},{pendingOnly:true},{size:20}])
+    assert.throws(()=>readBatchRequest({items:[{op,params}]}),{code:'INVALID_SCHEMA'});
+  await assert.rejects(read(fixture(()=>[]),op),{code:'INVALID_SITE_DATA'});
+  let deniedCalls=0;
+  await assert.rejects(read(fixture(()=>{deniedCalls++;throw Object.assign(Error('denied'),{code:'PERMISSION_DENIED'});}),op),{code:'PERMISSION_DENIED'});
+  assert.equal(deniedCalls,1);
+});
+
 test('Codex reads preserve site matching and truncation without calling refresh',async()=>{
-  const item={id:'P',referenceNumber:'JH-FIXTURE',types:{fixture:1},unknownCount:2,missingCount:3,truncated:true,
+  const item={id:'P',referenceNumber:'JH-FIXTURE',types:{fixture:1},unknownCount:2,missingCount:3,available:true,truncated:true,
     tasks:[{types:[],title:'synthetic'}],requirements:[{type:'fixture',taskIds:[]}]};
   const api=fixture(url=>{
     assert.equal(url.pathname,'/api/records/project-codex');
-    if(url.searchParams.has('id'))return {items:[item],canRefresh:true};
+    if(url.searchParams.has('id')){
+      assert.deepEqual(Object.fromEntries(url.searchParams),{page:'1',id:'P'});
+      return {items:[item],canRefresh:true};
+    }
     assert.equal(url.searchParams.get('q'),'JH-FIXTURE');assert.equal(url.searchParams.get('columnSort'),'0:asc');
     assert.deepEqual(JSON.parse(url.searchParams.get('columns')),{0:['JH-FIXTURE']});
     return {items:[item],page:1,size:50,total:1,taskTypes:['fixture'],facets:{},sums:{},canRefresh:true};
   });
   assert.deepEqual((await read(api,'records.projectCodex',{q:'JH-FIXTURE',columns:{0:['JH-FIXTURE']},columnSort:'0:asc'})).items[0],item);
   assert.deepEqual((await read(api,'records.projectCodex',{id:'P'})).items[0].requirements,item.requirements);
+  for(const listParams of [{q:'JH-FIXTURE'},{columns:{0:['JH-FIXTURE']}},{columnSort:'0:asc'}])
+    await assert.rejects(read(api,'records.projectCodex',{id:'P',...listParams}),{code:'INVALID_SCHEMA'});
 });
 
 test('commission returns authorized view only, keeps projected amounts out of persistent logs, and fails closed',async()=>{
   const total=12345678;
   const response={p:{id:'P',kind:'customer'},keys:[{id:'N',name:'QA key'}],items:[{key:'T',label:'QA task',owner:'TEST_USER',total,paid:0,held:0,remaining:total,retention:Math.round(total*.1),available:42}],
-    versions:[{id:'V',status:'pending',data:{items:[{key:'T',total,stages:[{share:3333,node:'N',mode:'amount',threshold:57},{share:6667,node:'N',mode:'percent',threshold:789}]}]}}],draft:{private:'ignored'},claims:[{amount:987654321}],approver:true};
+    versions:[{id:'V',status:'pending',data:{items:[{key:'T',total,rate:1250,prior:300,stages:[{share:3333,node:'N',mode:'amount',threshold:57},{share:6667,node:'N',mode:'percent',threshold:789}]}]}}],draft:{private:'ignored'},claims:[{amount:987654321}],approver:true};
   const api=fixture(url=>{assert.equal(url.pathname,'/api/commissions/P');return response;});
   const jobs=memory(),gate=new McpGate(c=>new Executor(jobs,(s,e)=>api.run(s,e)).run(c),async()=>session);
   const command=readBatchRequest({items:[{op:'records.commissionSummary',params:{projectId:'P'}}]});
@@ -128,6 +167,7 @@ test('commission returns authorized view only, keeps projected amounts out of pe
   const data=r.steps[0].data,version=data.versions[0],item=version.items[0];
   assert.equal(data.amountUnit,'fen');assert.equal(version.retention,Math.round(total*.1));
   assert.equal(data.implemented[0].available,42);
+  assert.equal(item.grossProfitRateBasisPoints,1250);assert.equal(item.historicallyPaid,300);
   assert.equal(item.installments[0].keyNode,'QA key');assert.equal(item.installments[0].collectionThresholdUnit,'fen');
   assert.equal(item.installments[1].collectionThresholdUnit,'sales_basis_points');
   assert.equal(item.installments.reduce((n,p)=>n+p.periodAmount,0),total-version.retention);
@@ -149,6 +189,7 @@ test('actual page bridge permits fixed GET reads and no new production write rou
   });
   const get=path=>dispatch({kind:'api',method:'GET',path});
   for(const path of [workspacePath('records.projectTodos',{pendingOnly:true}),workspacePath('records.taskPage',{q:'.*'}),
+    workspacePath('records.projectSubmissionPage',{page:2,columns:{1:['keys']}}),
     '/api/boards','/api/records/project-codex?page=1','/api/commissions/P'])assert.equal((await get(path)).ok,true);
   const n=calls.length;
   for(const path of ['/api/boards','/api/boards/CO0001/versions','/api/records/project-codex','/api/records/project-codex/refresh','/api/commissions/P'])
@@ -156,4 +197,14 @@ test('actual page bridge permits fixed GET reads and no new production write rou
   for(const path of ['https://example.invalid/api/boards','/api/commissions/my-tasks','/api/commissions/review-queue','/api/commissions/..'])assert.equal((await get(path)).code,'PERMISSION_DENIED');
   assert.equal(calls.length,n);
   for(const call of calls)assert.equal(call.credentials,'same-origin');
+});
+
+test('default desktop workflow discovers workspace queries and has no upload-report nudge',()=>{
+  assert(workflowTool.inputSchema.properties.topic.enum.includes('workspace'));
+  assert.match(workflow().workspace,/topic=workspace/);
+  const text=workflow('workspace').join('\n');
+  for(const op of ['records.projectSubmissionPage','records.projectCodex','records.boardPage','records.commissionSummary'])assert(text.includes(op));
+  const instructionText=[JSON.stringify(workflow()),JSON.stringify(workflow('workspace')),
+    ...['../browser/modules/service.mjs','../browser/desktop/guide-phrases.mjs','../extension/mcp-policy.js','../docs/AI_QUICK_START.md'].map(path=>readFileSync(new URL(path,import.meta.url),'utf8'))].join('\n');
+  assert.doesNotMatch(instructionText,/(?:上传|提交|发送).{0,8}(?:回报|汇报|复盘)|(?:upload|submit)\s+(?:an?\s+|the\s+)?(?:report|retrospective)/iu);
 });

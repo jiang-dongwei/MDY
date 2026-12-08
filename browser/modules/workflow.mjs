@@ -42,9 +42,15 @@ const api=[
   '目录只发现接口；discovered_only 不代表调用权限。mdy_api_business 支持固定的查询和任务状态／计划日期修改；须由本人在对应窗口启用自己指定的令牌。该指定不等于官网核验了令牌归属。写入每批须在桌面确认。现有 MCP 查询不变。',
   '不固定 MCP 或 API 优先级。按操作能力、已核验账号、权限和依赖选路；可限量并行独立读取，不因目录更新启用新操作，不跨路重发写入。'
 ];
-export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认、官方 API 目录与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser','api']}})};
+const workspace=[
+  '新版工作台使用已核验账号，通过 mdy_records 查询，schema=true 可查参数；mdy_read_batch 可批量查询同一账号。',
+  '项目、任务、图库、节点工作用 records.projectPage/taskPage/planPage/workPage。搜索返回的 facets 并传回原值；columns 与 columnSort 使用原始列号，不用当前界面位置。换筛选、排序或清除条件后，从第 1 页读。使用服务器返回的 total 和 sums。',
+  '人员汇总与逾期分别用 records.summary 和 records.overdue。项目待办用 records.projectTodos（page: 1）；pending 是待办数，total 是当前筛选的明细总数。审核申请用 records.requestPage，项目提交记录用 records.projectSubmissionPage，两者不可互代。',
+  'Codex 任务用 records.projectCodex，只读且不刷新；板卡用 records.boardPage，与 JH/SJ 编号分开。提成用 records.commissionSummary 查询指定项目，按网站权限返回；计划分期额度不等于当前可申请额。'
+];
+export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认、工作台查询、官方 API 目录与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser','api','workspace']}})};
 export function workflow(topic='overview'){
-  const topics={accounts,browser,api,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。'};
+  const topics={accounts,browser,api,workspace,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
+  if(topic==='overview')return {precedence:'通用规则只读。使用习惯存在冲突时以个人偏好为准。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。',workspace:'用 topic=workspace 查看新版工作台查询。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }

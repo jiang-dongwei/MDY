@@ -174,6 +174,7 @@
                     "records.listSummary",
                     "records.overdue",
                     "records.requestPage",
+                    "records.projectSubmissionPage",
                     "records.boardPage",
                     "records.projectCodex",
                     "records.commissionSummary",

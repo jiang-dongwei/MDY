@@ -172,6 +172,8 @@ test('MCP stdio 实际列出本机契约并兼容旧调用，不允许任何网�
   assert.equal(result.status,0,result.stderr);
   const [init,list,readback,saveback]=result.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line).result);
   assert.match(init.instructions,/这是旧偏好/);
+  assert.match(init.instructions,/操作结果、失败与待审核状态直接在当前对话说明/);
+  assert.doesNotMatch(init.instructions,/(?:上传|提交|发送).{0,8}(?:回报|汇报|复盘)/u);
   const tool=list.tools.find(t=>t.name==='mdy_preferences');
   assert.match(tool.description,/不会上传/);
   assert.equal(tool.inputSchema.properties.share.deprecated,true);
