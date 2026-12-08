@@ -276,7 +276,9 @@ export class ApiAdapter{
   changes={...(changes||planDiff(before.current,current)),durationComparison:{beforeDays:previousDays,afterDays:projectedDays,deltaDays:previousDays===null?null:projectedDays-previousDays,scope:'基于连线估时的计划工期。实际日期及资源日历以项目回读为准。'}};
  }
  if(e.mode==='preview')return {data:{...(op==='plan.create'?{plannedTargetId:id}:{}),before:before?.current||null,after:['plan.delete','plan.archive'].includes(op)?null:current,revision:before?.revision,operation:op,rollback:'not_guaranteed',...(flowCheck?{flowCheck}:{}),changes:changes||planDiff(before?.current,current),
-  ...(op==='plan.batch'?{permission:planBatchPermission(session,before,t,id)}:{}),
+  ...(op==='plan.batch'?{permission:planBatchPermission(session,before,t,id)}:op==='plan.create'?{
+   permission:{...permission('direct','plan.create.draft_only','本操作仅创建草稿，不提交审核；网站仍会校验当前账号及编号。'),targetId:id}
+  }:{}),
   ...(op==='review.submit'?{notice:'提交并自动审核：使用本次账号提交已保存的计划。是否通过以官网回读为准。'}:{}),
   validation:{localStructure:'passed',website:{actor:session.actor,permission:'checked_by_read_only_preconditions_not_server_save',write:'not_attempted',reviewStatus:before?.review?.status??null,
    notice:op==='plan.create'?'只检查当前可见计划编号；最终是否允许创建由服务器决定。仅保存新图，不提交审核。':

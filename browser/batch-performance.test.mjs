@@ -12,6 +12,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {EventEmitter,once} from 'node:events';
+import {ApiAdapter} from '../extension/api.js';
+import {McpGate} from '../extension/mcp-policy.js';
+import {envelope,site} from '../tests/v25-helpers.js';
 
 const clientToken='client-fixture'.repeat(4),bridgeToken='bridge-fixture'.repeat(4);
 const headers={Authorization:'Bearer '+bridgeToken,'X-Xutu-Bridge-Id':'fixture-peer','X-Xutu-Bridge-Protocol':'2','X-Xutu-Extension-Version':'5.4.0'};
@@ -49,6 +52,41 @@ test('desktop projection preserves every scheduling and permission decision with
     assert.equal(preview.command.requestId,original.command.requestId);
   }
   assert.doesNotMatch(JSON.stringify(views),/largeUserContent|fixture-owner/);assert.throws(()=>previewViews(jobs,['node','node']));
+});
+
+test('default batch saves a verified new draft once without asking for review or sending a review request',async()=>{
+  const web=site(),api=new ApiAdapter(web.request);
+  const gate=new McpGate((c,g)=>new ApiAdapter(web.request,{beforeSubmit:g?.verify}).run(c.steps[0],c).then(step=>({status:'success',steps:[{status:'success',...step}]})),async()=>({account:web.actor}));
+  const step={id:'new',op:'plan.create',params:{number:'DRAFT-FIXTURE',title:'New draft fixture'}};
+  const command=envelope([step]);
+  const preview=await gate.handle({kind:'preview',id:'new',command});
+  assert.equal(web.calls.filter(row=>row.method==='POST').length,0);
+  assert.equal(direct(preview),true);
+  for(const change of [d=>delete d.permission,d=>d.plannedTargetId='other',d=>d.flowCheck.canSubmit=false,d=>d.validation.website.write='attempted']){
+    const bad=structuredClone(preview);change(bad.result.steps[0].data);
+    assert.equal(direct(bad),false);
+  }
+  const jobs=new Map([['new',{id:'new',kind:'preview',status:'completed',result:preview}]]);
+  const loadBatch=async(_cfg,ids)=>previewViews(jobs,ids);
+  assert.equal(direct((await loadBatch({},['new']))[0].preview),true);
+  assert.doesNotMatch(JSON.stringify(await loadBatch({},['new'])),/New draft fixture|USER_A/);
+  const invoke=async(_cfg,op,args)=>{
+    if(op==='xutu_execute'){
+      const result=await gate.handle({kind:'execute',previewJobId:args.previewJobId,approval:args.approval});
+      jobs.set(args.jobId,{status:'completed',result});return {jobId:args.jobId,status:'completed'};
+    }
+    assert.equal(op,'xutu_result');return jobs.get(args.jobId);
+  };
+  const report=await multi({items:[{accountId:'a',previewJobId:'new'}],approval:'1'},()=>({}),{
+    loadBatch,execute:(cfg,p,options)=>executePreview(cfg,p,{...options,invoke})
+  });
+  assert.equal(report.results[0].status,'success');
+  assert.equal(report.results[0].result.steps[0].websiteState.reviewStatus,'draft');
+  assert.deepEqual(web.calls.filter(row=>row.method==='POST').map(row=>row.path),['/api/plans']);
+  await assert.rejects(api.run(step,{...command,mode:'preview'}),{code:'PLAN_NUMBER_CONFLICT'});
+  await assert.rejects(api.run({...step,params:{...step.params,owner:'OTHER'}},{...command,mode:'preview'}),{code:'PERMISSION_DENIED'});
+  await assert.rejects(gate.handle({kind:'execute',previewJobId:'new',approval:'1'}),{code:'PREVIEW_EXPIRED'});
+  assert.equal(web.calls.filter(row=>row.method==='POST').length,1);
 });
 
 test('default batch submits a verified owner graph through the compact desktop relay',async t=>{

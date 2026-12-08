@@ -61,6 +61,11 @@ export function previewViews(jobs,ids){
     if(params?.before)selected.before={projectId:params.before.projectId,projectPlanId:params.before.projectPlanId,planId:params.before.planId,nodeSelectionNeedsReview:params.before.nodeSelectionNeedsReview};
     const before=data?.before,proof=data?.permission,website=data?.validation?.website;
     const decision={permission:proof?{decision:proof.decision}:undefined,expectedStatus:data?.expectedStatus};
+    if(op==='plan.create')Object.assign(decision,{
+      permission:proof?{decision:proof.decision,basis:proof.basis,writeAttempted:proof.writeAttempted,targetId:proof.targetId}:undefined,
+      operation:data?.operation,plannedTargetId:data?.plannedTargetId,flowCheck:{canSubmit:data?.flowCheck?.canSubmit},
+      validation:{localStructure:data?.validation?.localStructure,website:{write:website?.write}}
+    });
     if(op==='plan.batch'){
       // Preserve every scalar checked by direct(), but never copy the graph or names.
       const sameOwner=typeof website?.actor==='string'&&website.actor.length>0&&website.actor===before?.planOwner;

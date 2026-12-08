@@ -3,6 +3,13 @@ import {call,observeReceipt} from './common.mjs';
 export function direct(preview) {
   const step=preview?.command?.steps?.[0], data=preview?.result?.steps?.[0]?.data;
   if(preview?.result?.status!=='success'||preview.command?.steps?.length!==1||!step)return false;
+  if(step.op==='plan.create'){
+    const proof=data?.permission;
+    return proof?.decision==='direct'&&proof.basis==='plan.create.draft_only'&&proof.writeAttempted===false&&
+      typeof proof.targetId==='string'&&proof.targetId.length>0&&proof.targetId===data.plannedTargetId&&
+      data.operation===step.op&&data.validation?.localStructure==='passed'&&
+      data.validation?.website?.write==='not_attempted'&&data.flowCheck?.canSubmit===true;
+  }
   if(step.op==='plan.batch'){
     const proof=data?.permission, target=step.target, website=data?.validation?.website;
     return proof?.decision==='direct'&&proof.basis==='plan.batch.owner_import'&&proof.writeAttempted===false&&
