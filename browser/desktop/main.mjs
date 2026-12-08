@@ -24,7 +24,7 @@ import {shellStatePublisher} from './shell-state.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
-import {connectAccount} from './connect-account.mjs';
+import {connectAccounts,connectionPlan} from './connect-account.mjs';
 import {readPreferences,savePreferences} from '../modules/preferences.mjs';
 import {projectTemplateDOM,templateReader} from './template-plan.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
@@ -98,7 +98,7 @@ function captionOverlay(theme){
   return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
 }
 const views=new Map(), timers=[], recentTabs=new Set();
-const panels=new Set(['connect','apiSettings','accounts','login','preferences','guide','updates','settings','downloads','error']);
+const panels=new Set(['connect','accounts','login','preferences','guide','updates','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function openApiAccess(){
@@ -247,7 +247,6 @@ async function logoutHere(){
 }
 function showProfileIntent(args){
   if(qa)return false;
-  if(args.includes('--connection-settings')){openPanel('apiSettings');return true;}
   if(args.includes('--confirm-profile-logout')){
     void (async()=>{
       const info=await identity.inspect();if(!info.verified){openPanel('accounts');return;}
@@ -326,20 +325,6 @@ async function actions(op,value){
       if(!life(a))throw Error('请先进入此账号窗口');
       hidePanel();spawnAccount(a.id,false,false,'--confirm-profile-logout');return;
     }
-    case 'connectionSettings':{
-      const a=profile(value);
-      if(a.id!==id){hidePanel();spawnAccount(a.id,false,false,'--connection-settings');}
-      else openPanel('apiSettings');
-      return;
-    }
-    case 'connectOne':{
-      const a=profile(value);
-      if(!identities.describe(a).account)throw Error('请先登录计划站');
-      if(a.id===id&&![...views.values()].some(v=>siteURL(v.webContents.getURL())))create(start);
-      if(a.id!==id&&!life(a)){spawnAccount(a.id,true);const until=Date.now()+12000;while(!life(a)&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,200));}
-      return connectAccount(a.id,{inspect:()=>readIdentity(read(path.join(a.dir,'connection.json')),a.id,false,Date.now()+8000),setup:registerClient,
-        grant:target=>saveConnectionIds(ids=>[...new Set([...ids,target])])});
-    }
     case 'openIdentityWindow':{
       const mine=await identity.inspect();if(!mine.target||value!==mine.target)throw Error('请从账号列表打开独立窗口');
       spawnAccount(mine.target);return;
@@ -409,15 +394,25 @@ async function actions(op,value){
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'accessIds':return connectionIds();
-    case 'officialApiInfo':return {...official.info(profile(value)),...(value===p.id?{generation:issuance.status(),businessEnabled:!!official.businessIdentity(p)}:{})};
+    case 'officialApiInfo':{
+      const a=profile(value);if(!identities.describe(a).account)throw Error('请先登录该账号');
+      return official.info(a);
+    }
     case 'officialApiVerify':{
-      if(value?.id!==p.id||typeof value.token!=='string'||!foreground())throw Error('请在对应账号窗口验证');
-      const info=await identity.requireVerified();
-      const result=value.token.trim()?await official.save(p,value.token):await official.test(p);
-      if(['saved','available'].includes(result.outcome)&&
-        (await identity.requireVerified()).username===info.username){
-        const entry=official.assignment(p);
-        if(entry?.username===info.username)official.enableBusiness(p,entry.id);
+      if(typeof value?.token!=='string'||!foreground())throw Error('请在连接面板验证');
+      const a=profile(value.id),expected=identities.describe(a).account;
+      if(!expected)throw Error('请先登录该账号');
+      const verify=async()=>{
+        const info=await windowIdentity(a);
+        if(!info.verified||info.accountId!==a.id||info.username!==expected||info.expectedUsername!==expected||identities.describe(a).account!==expected)
+          throw Error('请先核验该账号的登录状态');
+      };
+      await verify().catch(()=>{throw Error('该账号尚未核验，请先从「账号」进入并登录');});
+      const policy={expected,authorize:verify};
+      const result=value.token.trim()?await official.save(a,value.token,policy):await official.test(a,policy);
+      if(['saved','available'].includes(result.outcome)){
+        const entry=official.assignment(a);
+        if(entry?.username===expected)official.enableBusiness(a,entry.id);
       }
       return result;
     }
@@ -450,19 +445,24 @@ async function actions(op,value){
     case 'prefsRead':return readPreferences();
     case 'prefsSave':return savePreferences(value);
     case 'connect':{
-      if(!Array.isArray(value))throw Error('请选择账号');
-      if(!value.length){saveConnectionIds(()=>[]);return {sessions:[],registered:false};}
-      const selected=[...new Set(value)].map(profile);
-      if(selected.some(a=>!identities.describe(a).account))throw Error('请先登录计划站');
-      if(selected.some(a=>a.id===id)&&![...views.values()].some(v=>siteURL(v.webContents.getURL())))create(start);
-      for(const a of selected)if(a.id!==id&&!life(a))spawnAccount(a.id,true);
-      const sessions=[];
-      for(const a of selected){const end=Date.now()+18000;let connected=false;
-        do{try{const cfg=read(path.join(a.dir,'connection.json')),info=await readIdentity(cfg,a.id,false,end);
-          if(info.bridge==='connected'){sessions.push(info.verified?'已核验 · '+info.actor:info.message||'未核验');connected=true;break;}}catch{}
-          if(Date.now()<end)await new Promise(ok=>setTimeout(ok,300));}while(Date.now()<end);
-        if(!connected)throw Error(a.name+' 未连通');}
-      const setup=await registerClient();saveConnectionIds(()=>selected.map(a=>a.id));log('AI 已连接 '+selected.length+' 个账号');return {registered:setup.registered,sessions:selected.map((a,i)=>({id:a.id,name:loginInfo(a).account||a.name,state:sessions[i]})),message:setup.message};}
+      const known=profiles().filter(a=>identities.describe(a).account),current=known.some(a=>a.id===id)&&(await identity.inspect().catch(()=>null))?.verified?id:null;
+      const plan=connectionPlan(known.map(a=>a.id),connectionIds(),current,value);
+      if(plan.choices)return plan;
+      return connectAccounts(plan.targets,{
+        start:async targets=>{for(const target of targets){
+          if(target===id&&!([...views.values()].some(v=>siteURL(v.webContents.getURL()))))create(start);
+          if(target!==id&&!life(profile(target)))spawnAccount(target,true);
+        }},
+        inspect:async target=>{
+          const a=profile(target),end=Date.now()+18000;
+          do{try{
+            const info=await readIdentity(read(path.join(a.dir,'connection.json')),target,false,Math.min(end,Date.now()+8000));
+            if(info.bridge==='connected')return info;
+          }catch{}
+          await new Promise(ok=>setTimeout(ok,Math.max(0,Math.min(300,end-Date.now()))));}while(Date.now()<end);
+          throw Error(identities.describe(a).name+' 未连通，请检查登录后重试');
+        },setup:registerClient,grant:targets=>saveConnectionIds(ids=>[...new Set([...ids,...targets])])});
+    }
     case 'tab':select(Number(value));return;
     case 'newTab':create(newTabPage);return;
     case 'navigate':{if(value===guideAddress||value==='mdy://guide'){openPanel('guide');return;}const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
@@ -616,10 +616,10 @@ async function boot(){
     const panelSender=event.sender===panel.webContents&&event.senderFrame?.url===localPage+'?panel=1';
     const chromeSender=event.sender===win.webContents&&event.senderFrame?.url===localPage;
     if(!(panelSender||chromeSender)||event.senderFrame!==event.sender.mainFrame)throw Error('未知面板');
-    if(typeof op==='string'&&op.startsWith('officialApi')&&!(panelSender&&drawer&&panelKey==='apiSettings'))throw Error('请先打开对应账号设置');
+    if(typeof op==='string'&&op.startsWith('officialApi')&&!(panelSender&&drawer&&panelKey==='connect'&&['officialApiInfo','officialApiVerify'].includes(op)))throw Error('请先打开对应账号设置');
     if(['signIn','forgetLogin'].includes(op)&&!(panelSender&&drawer&&panelKey==='login'))throw Error('请先打开登录面板');
     if(op==='logout'&&!(panelSender&&drawer&&panelKey==='accounts'&&foreground()))throw Error('请在账号面板退出');
-    if(['connectOne','connectionSettings'].includes(op)&&!(panelSender&&drawer&&panelKey==='connect'&&foreground()))throw Error('请先打开连接面板');
+    if(op==='connect'&&!(panelSender&&drawer&&panelKey==='connect'&&foreground()))throw Error('请先打开连接面板');
     return actions(op,val);
   });
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);

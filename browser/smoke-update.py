@@ -320,7 +320,17 @@ candidate_probe = r"""
       openPanel('accounts',false);await ui.executeJavaScript('api("state").then(draw).then(()=>show("accounts"))');
       if(!await ui.executeJavaScript('[...document.querySelectorAll(".account-row")].every(row=>[...row.querySelectorAll("button")].map(b=>b.textContent).join() === "进入,登出") && [...document.querySelectorAll("#body button")].some(b=>b.textContent==="新增")'))throw Error('Missing per-account controls');
       openPanel('connect',false);await ui.executeJavaScript('show("connect")');
-      if(!await ui.executeJavaScript('!!document.querySelector(".connection-account") && !document.querySelector("#body input") && [...document.querySelectorAll(".connection-account")].every(row=>[...row.querySelectorAll("button:not([hidden])")].map(b=>b.textContent).join() === "设置,一键连接")'))throw Error('Missing per-account connection controls');
+      const layout=await ui.executeJavaScript(`(()=>{
+        const rows=[...document.querySelectorAll('.connection-account')];
+        if(!rows.length)return false;
+        const footer=document.querySelector('.connection-footer');
+        if(!footer)return rows.every(row=>[...row.querySelectorAll('button:not([hidden])')].map(b=>b.textContent).join()==='设置,一键连接');
+        if(!rows.every(row=>row.querySelector('.connection-main').hidden&&row.querySelector('.connection-heading button').textContent==='设置'))return false;
+        if([...document.querySelectorAll('#body button')].filter(b=>b.textContent==='一键连接').length!==1||!footer.querySelector('.primary'))return false;
+        rows[0].querySelector('.connection-heading button').click();
+        return !rows[0].querySelector('.connection-main').hidden&&rows[0].querySelector('input').type==='password';
+      })()`);
+      if(!layout)throw Error('Missing per-account connection controls');
     }
     openPanel('preferences',false);
     await panel.webContents.executeJavaScript('show("preferences")');

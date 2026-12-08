@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
 import {guideTopics,guidePhrases} from './desktop/guide-phrases.mjs';
-import {connectAccount} from './desktop/connect-account.mjs';
+import {connectAccounts,connectionPlan} from './desktop/connect-account.mjs';
 
 const source=name=>fs.readFileSync(new URL('./desktop/'+name,import.meta.url),'utf8');
 function fixture(t,handler){
@@ -18,31 +18,52 @@ function fixture(t,handler){
   window.eval(['ui-kit.js','ui-accounts.js','ui-connection.js','ui-guide.js','rail.js'].map(source).join('\n')+'\nfunction locationFocus(){} function draw(model){state=model;}');
   return {doc:window.document,calls,callbacks};
 }
-test('connection shows one masked token field and one validation action once MCP is connected',async t=>{
+test('connection uses inline account settings, preserves masked drafts, and has just one footer action',async t=>{
   const {doc,calls,callbacks}=fixture(t,(op,value)=>{
     if(op==='accounts')return [{id:'a',name:'示例账号',account:'sample',identity:{verified:true}},{id:'b',name:'另一个账号',account:'other'}];
     if(op==='accessIds')return ['a'];
     if(op==='accountRowState')return {verified:true};
-    if(op==='connectOne')return {registered:true};
+    if(op==='connect')return {registered:true,targets:['a']};
     if(op==='officialApiInfo')return {configured:true,check:'available'};
     if(op==='officialApiVerify')return {configured:true,check:'available',outcome:value.token?'unauthorized':'available'};
   });
   await sleep(0);callbacks.panel('connect');await sleep(0);
-  assert.equal(doc.querySelector('#body input'),null);
   const rows=doc.querySelectorAll('.connection-account');assert.equal(rows.length,2);
-  rows[1].querySelectorAll('button')[0].click();await sleep(0);
-  assert.deepEqual(calls.at(-1),['connectionSettings','b']);
-  rows[1].querySelectorAll('button')[1].click();await sleep(0);
-  assert.deepEqual(calls.at(-1),['connectOne','b']);
-  callbacks.panel('apiSettings');await sleep(0);
-  const buttons=[...doc.querySelectorAll('#body button')],field=doc.querySelector('#body input');
-  assert.deepEqual(buttons.map(b=>b.textContent),['验证']);assert.equal(field.type,'password');
-  assert.equal(doc.querySelectorAll('#body details').length,0);
-  field.value='fixture-bad';buttons[0].click();assert.equal(field.value,'');await sleep(0);
-  assert.equal(field.placeholder,'已保存');assert.match(doc.querySelector('#body [role=status]').textContent,/无效/);
-  buttons[0].click();await sleep(0);
-  assert.deepEqual(calls.filter(([op])=>op==='officialApiVerify').map(([,value])=>({...value})),[{id:'a',token:'fixture-bad'},{id:'a',token:''}]);
-  field.value='unsent';for(const fn of callbacks.hidden)fn();assert.equal(field.value,'');
+  for(const row of rows){assert.equal(row.querySelector('.connection-main').hidden,true);assert.equal(row.querySelector('.connection-heading button').textContent,'设置');}
+  const footer=doc.querySelector('.connection-footer button.primary');
+  assert.deepEqual([...doc.querySelectorAll('#body button')].filter(b=>b.textContent==='一键连接'),[footer]);
+  rows[1].querySelector('button').click();await sleep(0);
+  assert.deepEqual(calls.at(-1),['officialApiInfo','b']);
+  const form=rows[1].querySelector('.connection-main'),field=form.querySelector('input');assert.equal(field.type,'password');
+  field.value='fixture-bad';field.dispatchEvent(new doc.defaultView.Event('input'));
+  rows[0].querySelector('button').click();await sleep(0);assert.equal(form.hidden,true);
+  assert.equal(rows[0].querySelector('input').value,'');
+  rows[1].querySelector('button').click();await sleep(0);assert.equal(field.value,'fixture-bad');
+  for(const fn of callbacks.hidden||[])fn();callbacks.panel('connect');await sleep(0);
+  const again=doc.querySelectorAll('.connection-account')[1];again.querySelector('button').click();await sleep(0);
+  const next=again.querySelector('input'),verify=again.querySelector('.connection-main button');assert.equal(next.value,'fixture-bad');
+  verify.click();assert.equal(next.value,'');await sleep(0);
+  assert.equal(next.placeholder,'已保存');assert.match(again.querySelector('[role=status]').textContent,/无效/);
+  verify.click();await sleep(0);
+  assert.deepEqual(calls.filter(([op])=>op==='officialApiVerify').map(([,value])=>({...value})),[{id:'b',token:'fixture-bad'},{id:'b',token:''}]);
+  doc.querySelector('.connection-footer button.primary').click();await sleep(0);
+  assert.deepEqual(calls.at(-1),['connect',undefined]);
+  assert.ok(!calls.some(([op])=>['connectionSettings','openAccountWindow','panel'].includes(op)));
+});
+
+test('ambiguous footer action offers unchecked choices without an extra connect button',async t=>{
+  const {doc,calls,callbacks}=fixture(t,(op,value)=>{
+    if(op==='accounts')return ['b','c'].map(id=>({id,account:id}));
+    if(op==='accessIds')return [];
+    if(op==='accountRowState')return {verified:false};
+    if(op==='connect')return value?{targets:value,registered:true}:{choices:['b','c']};
+  });
+  await sleep(0);callbacks.panel('connect');await sleep(0);
+  const button=doc.querySelector('.connection-footer button.primary');button.click();await sleep(0);
+  const boxes=[...doc.querySelectorAll('.connection-choices input')];assert.equal(boxes.length,2);assert.ok(boxes.every(box=>!box.checked));
+  button.click();await sleep(0);assert.equal(calls.filter(([op])=>op==='connect').length,1);
+  boxes[1].checked=true;button.click();await sleep(0);assert.deepEqual([...calls.at(-1)[1]],['c']);
+  assert.equal(doc.querySelector('.connection-choices'),null);
 });
 test('account rows enter and logout by profile; login still automatically remembers password',async t=>{
   let verified=true;
@@ -77,16 +98,27 @@ test('guide is text only, copies every exact example and keeps section state',as
   callbacks.panel('guide');await sleep(0);assert.equal([...doc.querySelectorAll('.guide-topic')].at(-1).open,true);
 });
 
-test('one-click reuses setup and grants only the verified target, including recovery configuration cases',async()=>{
-  for(const scenario of ['fresh','existing','manual','wrong','changed']){
+test('connection plan never silently adds all named accounts',()=>{
+  const ids=['a','b','c'];
+  assert.deepEqual(connectionPlan(ids,['b','a'],'c'),{targets:['a','b']});
+  assert.deepEqual(connectionPlan(ids,[],'b'),{targets:['b']});
+  assert.deepEqual(connectionPlan(['c'],[],null),{targets:['c']});
+  assert.deepEqual(connectionPlan(ids,[],null),{choices:ids});
+  assert.deepEqual(connectionPlan(ids,['a'],'a',['b','b']),{targets:['b']});
+  assert.throws(()=>connectionPlan(ids,[],null,['other']));
+});
+
+test('one-click registers once and adds only targets with matching before and after bridge receipts',async()=>{
+  for(const scenario of ['fresh','manual','wrong','changed','noBridge']){
     const scope=['a'],events=[];
-    const run=()=>connectAccount('b',{
-      inspect:async id=>{events.push(['verify',id]);const username=scenario==='changed'&&events.length>1?'other':'b';return {accountId:scenario==='wrong'?'a':id,verified:true,username,expectedUsername:username};},
-      setup:async id=>{events.push(['setup',id]);return {registered:scenario!=='manual'};},
-      grant:async id=>{events.push(['grant',id]);scope.push(id);}
+    const run=()=>connectAccounts(['b','c'],{
+      start:async ids=>events.push(['start',...ids]),
+      inspect:async id=>{const username=scenario==='changed'&&events.some(([verb])=>verb==='setup')?'other':id;events.push(['verify',id]);return {accountId:scenario==='wrong'?'a':id,bridge:scenario==='noBridge'?'offline':'connected',verified:true,username,expectedUsername:username};},
+      setup:async ()=>{events.push(['setup']);return {registered:scenario!=='manual'};},
+      grant:async ids=>{events.push(['grant',...ids]);scope.push(...ids);}
     });
-    if(['wrong','changed'].includes(scenario)){await assert.rejects(run());assert.deepEqual(scope,['a']);}
-    else{assert.equal((await run()).registered,scenario!=='manual');assert.deepEqual(scope,['a','b']);assert.deepEqual(events.map(([verb])=>verb),['verify','setup','verify','grant']);}
-    assert.ok(events.every(([,id])=>id==='b'));
+    if(['wrong','changed','noBridge'].includes(scenario)){await assert.rejects(run());assert.deepEqual(scope,['a']);}
+    else{assert.equal((await run()).registered,scenario!=='manual');assert.deepEqual(scope,['a','b','c']);assert.deepEqual(events.map(([verb])=>verb),['start','verify','verify','setup','verify','verify','grant']);}
+    assert.ok(events.every(([, ...ids])=>ids.every(id=>['b','c'].includes(id))));
   }
 });

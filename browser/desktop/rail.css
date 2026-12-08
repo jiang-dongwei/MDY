@@ -139,8 +139,18 @@ output:empty, .session-result:empty { display: none; }
 .guide-topics button { padding: 5px 2px; text-align: center; }
 .guide-topics [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .connection-account { display:grid; gap:5px; padding:5px 0; border-bottom:1px solid var(--line); }
-.connection-actions { display:flex; justify-content:flex-end; gap:5px; }
-.connection-actions button { padding:4px 8px; }
+#drawer.connect-drawer:not([hidden]) { display:flex; flex-direction:column; overflow:hidden; }
+.connect-drawer header, .connect-drawer output { flex:none; }
+.connect-drawer #body { display:flex; flex-direction:column; min-height:0; }
+.connection-list { overflow:auto; min-height:0; scrollbar-width:thin; overscroll-behavior:contain; }
+.connection-heading .identity { flex:1; }
+.connection-heading button { flex:none; padding:4px 8px; }
+.connection-main:not([hidden]) { padding:7px 2px 4px; }
+.connection-main[hidden] { display:none; }
+.connection-footer { display:grid; gap:5px; flex:none; }
+.connection-footer button { text-align:center; }
+.connection-choices { min-width:0; margin:0 0 5px; border:1px solid var(--line); border-radius:9px; }
+.connection-choices label { display:flex; align-items:center; gap:7px; padding:4px 0; }
 .guide-topic > summary { cursor:pointer; color:var(--accent); padding:4px 0; }
 .guide-topic .guide-phrase { margin:5px 0; }
 .guide-phrase { padding: 8px 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); }

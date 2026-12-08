@@ -91,3 +91,17 @@ test('a stale verification does not undo removal by another window',async t=>{
   finish(json({}));
   assert.deepEqual(await inFlight,{configured:false,check:'unconfigured',outcome:'changed'});
 });
+
+test('inline verification cannot save or recheck against a target that loses verified identity',async t=>{
+  const {accounts:[a,b],build}=fixture(t,()=>json({}));
+  let owner='fixture-b';
+  const client=build({owner:account=>account===b?owner:'fixture-a'});
+  const changed={expected:'fixture-b',authorize:async()=>{owner='different';}};
+  assert.equal((await client.save(b,example,changed)).outcome,'changed');
+  assert.equal(client.info(b).configured,false);
+  owner='fixture-b';
+  assert.equal((await client.save(b,example,{expected:owner,authorize:async()=>{}})).outcome,'saved');
+  assert.equal((await client.test(b,changed)).outcome,'changed');
+  assert.equal(client.info(a).configured,false);
+  assert.deepEqual(client.info(b),{configured:true,check:'available'});
+});

@@ -70,7 +70,7 @@ export function officialAPI({request=globalThis.fetch,protect=seal,unprotect=ope
     }
     if(!validToken(token))throw Error('credential_locked');return token;
   }
-  async function verify(account,input,retest){
+  async function verify(account,input,retest,{expected,authorize}={}){
     const key=file(account);
     if(pending.has(key))return result(account,'busy');
     const before=load(account);
@@ -94,6 +94,10 @@ export function officialAPI({request=globalThis.fetch,protect=seal,unprotect=ope
     try{
       const check=await probe(request,token);
       if(!retest&&check!=='available')return result(account,check);
+      if(expected){
+        try{if(authorize)await authorize();if(owner(account)!==expected)return result(account,'changed');}
+        catch{return result(account,'changed');}
+      }
       // If another account window saved or removed a credential during the probe, leave it alone.
       if(JSON.stringify(load(account))!==JSON.stringify(before))return result(account,'changed');
       try{save(key,{protected:retest?before.protected:protect(token),check,
@@ -120,8 +124,8 @@ export function officialAPI({request=globalThis.fetch,protect=seal,unprotect=ope
       return 'saved';
     }finally{pending.delete(key);}
   }
-  return {info,capture,enableBusiness,businessIdentity,businessToken,assignment,disableBusiness:account=>fs.rmSync(consentFile(account),{force:true}),save:(account,token)=>verify(account,typeof token==='string'?token.trim():null,false),
-    test:account=>verify(account,null,true),remove(account){
+  return {info,capture,enableBusiness,businessIdentity,businessToken,assignment,disableBusiness:account=>fs.rmSync(consentFile(account),{force:true}),save:(account,token,policy)=>verify(account,typeof token==='string'?token.trim():null,false,policy),
+    test:(account,policy)=>verify(account,null,true,policy),remove(account){
       if(pending.has(file(account)))return result(account,'busy');
       try{fs.rmSync(file(account),{force:true});}catch{return result(account,'storage');}
       return result(account,'removed');
