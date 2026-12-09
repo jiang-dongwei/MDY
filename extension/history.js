@@ -13,6 +13,21 @@ export function businessDiff(a,b){
 }
 function sameBusiness(a,b){return a?.kind===b?.kind&&equivalent(model(a),model(b))&&equivalent(a?.record?.review,b?.record?.review)&&equivalent(a?.record?.projectGroupId,b?.record?.projectGroupId);}
 function sameState(a,b){return a?.kind===b?.kind&&a?.revision===b?.revision&&equivalent(model(a),model(b))&&equivalent(a?.record?.review,b?.record?.review)&&equivalent(a?.record?.projectGroupId,b?.record?.projectGroupId);}
+// Match a terminal rejection from the retired write route, never an absent record,
+// generic conflict, timeout, or error while reading the result of a successful POST.
+export function legacyWriteRefusal(actor,pending,record){
+ const result=record?.result,op=pending?.operations?.[0],step=pending?.steps?.[0],saved=result?.steps?.[0];
+ if(!pending?.unconfirmed||pending.actor!==actor||pending.errors?.length||pending.targetId||
+    Object.keys(pending.before??{}).length||Object.keys(pending.after??{}).length||
+    pending.operations?.length!==1||pending.steps?.length!==1||result?.steps?.length!==1||
+    !record.signature||!pending.requestId||result.requestId!==pending.requestId||result.status!=='failed'||
+    !result.historySummary?.unconfirmed||!op?.id||op.id!==step.id||saved.id!==step.id||saved.code!==step.code||
+    saved.status!=='failed'||step.status!=='failed'||saved.outcome!=='unconfirmed'||step.outcome!==saved.outcome||
+    saved.serverVerified!==false||saved.targetId||step.targetId)return false;
+ return op.op==='project.create'&&saved.code==='TARGET_TRASHED'&&/^服务器 HTTP 410：/.test(saved.message)&&
+    /(?:创建|建项|写入|写接口|建组|项目组)/.test(saved.message)&&/(?:停用|下线|废弃|不再|关闭|请通过|请使用|请在|请到)/.test(saved.message)||
+    op.op==='records.submit'&&saved.code==='VERSION_CONFLICT'&&saved.message==='服务器 HTTP 409：请通过完成审核处理此任务的验收状态或完成日期';
+}
 export class HistoryManager {
  constructor(store,request,options={}){this.store=store;this.request=request;this.options=options;}
  async key(actor){return 'history:'+await accountKey(actor);}
@@ -62,6 +77,11 @@ export class HistoryManager {
  }
  async prepare(actor,command){
   let state=await this.state(actor);
+  if(!state.partial&&state.pending&&command.steps.length===1&&command.steps[0].op==='plan.create'&&
+     legacyWriteRefusal(actor,state.pending,await this.options.lookupRequest?.(state.pending.requestId))){
+   state.lastUnconfirmed={requestId:state.pending.requestId,readAt:new Date().toISOString(),targets:[],reconciliation:'website_rejected'};
+   state.pending=null;await this.save(actor,state);
+  }
   // Reconcile only the old request and website receipt explicitly named by the recovery.
   const recovery=command.execution?.reconcileRecordLink;
   const verifiedRecord=!state.partial&&state.pending&&recovery?.requestId===state.pending.requestId
@@ -212,9 +232,12 @@ export class HistoryManager {
    saved.status==='failed'&&step.status==='failed'&&saved.code==='PREVIEW_EXPIRED'&&step.code===saved.code&&
    saved.outcome==='unconfirmed'&&step.outcome===saved.outcome&&saved.serverVerified===false&&
    !saved.targetId&&!step.targetId;
+  const refused=!state.partial&&legacyWriteRefusal(actor,pending,record);
   const verifiedRecord=!ids.size&&!state.partial&&(await this.confirmLegacyRecordUnlink(actor,pending)||await this.confirmRecordUpdate(actor,pending,params.recordUpdateProof??this.options.localRecordUpdateProof)||await this.confirmRejectedNodeLink(actor,pending,record?.result));
   const report={pending:true,requestId:pending.requestId,latest,changes,requestRecord:record?.result||{status:record?'unconfirmed':'not_found'},canResolve:ids.size>0||!!verifiedRecord||notDispatched,...(verifiedRecord?{verifiedRecord}:{}),...(notDispatched?{reconciliation:'not_dispatched'}:{}),notice:'只读核对：解除后保留网站现状，不补造快照、不恢复撤销能力、不重发原请求。'};
-  report.reviewToken=await digest({pending,latest,...(verifiedRecord?{verifiedRecord}:{}),...(notDispatched?{reconciliation:report.reconciliation}:{})});return report;
+  if(refused){report.canResolve=true;report.reconciliation='website_rejected';}
+  report.notice+=' canResolve 仅表示可核对本机历史，不代表网站操作权限。';
+  report.reviewToken=await digest({pending,latest,...(verifiedRecord?{verifiedRecord}:{}),...(report.reconciliation?{reconciliation:report.reconciliation}:{})});return report;
  }
  async resolvePending(actor,p={}){
   const report=await this.diagnosePending(actor,p);if(!report.pending)return {status:'success',notice:report.notice};

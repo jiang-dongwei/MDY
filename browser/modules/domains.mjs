@@ -15,7 +15,7 @@ export const domains=[...groups].map(([domain,operations])=>({
   inputSchema:object({accountId:text,op:{enum:operations},schema:{type:'boolean'},params:{type:'object'},target:{type:'object'},tabId:{type:'integer',minimum:1}},['op'])
 }));
 domains.find(tool=>tool.name==='mdy_review').description+=' 网页计划图「提交并自动审核」选 review.submit；预览后须明确确认，再用 mdy_batch（allowReview:true）提交同一预览。不要追加 review.approve。';
-domains.find(tool=>tool.name==='mdy_records').description+=' 待验收任务取消用 records.submit：kind=task、action=update、稳定 targetId、最新完整 before、payload={status:"已取消"}。网站审核账号可预览 direct:true；普通修改申请须明确确认并用 allowReview:true，不自动改走送审。';
+domains.find(tool=>tool.name==='mdy_records').description+=' records.taskCompletion 按任务稳定 ID 查询完成审核；records.changeCompletion 使用最新完整 before 提交、通过或退回，预览确认后用 allowReview:true。提交需实际日期、非空说明和成果数组；退回需说明。完成审核没有取消；不模拟，也不改日期或节点替代取消。仅普通待验收任务在官网明确支持时可预览 records.submit 的 task/update、完整 before、payload={status:"已取消"}；遇官网拒绝即停止。';
 export function domainRequest(tool,args){
   const operations=tool.inputSchema.properties.op.enum;
   if(!operations.includes(args.op))throw Error('操作与模块不符');

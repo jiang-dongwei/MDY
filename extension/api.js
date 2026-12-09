@@ -72,7 +72,8 @@ export class ApiAdapter{
  async resolve(t={}){if(t.id)return t.id;assert(typeof t.number==='string','target.id 或 number 必填');const items=(await this.request('/api/plans')).filter(p=>p.planNumber===t.number&&(!t.owner||p.planOwner===t.owner));if(items.length!==1)fail(items.length?'TARGET_AMBIGUOUS':'TARGET_NOT_FOUND');return items[0].id;}
  async run(s,e){
   const trace={};try{return await this.runInternal(s,e,trace);}catch(error){
-   if(recordWrites.includes(s.op))throw error;
+   if(trace.projectPosted){error.outcome='unconfirmed';throw error;}
+   if(recordWrites.includes(s.op)||error.outcome)throw error;
    if(writes.includes(s.op)){
     const conflict=error.code==='VERSION_CONFLICT';
     error.outcome=conflict||['PERMISSION_DENIED','NOT_LOGGED_IN','INVALID_SCHEMA','INVALID_SITE_DATA','PLAN_NUMBER_CONFLICT'].includes(error.code)||!trace.submitted?'not_executed':'unconfirmed';
@@ -138,7 +139,10 @@ export class ApiAdapter{
   if(!listed || listed.planOwner!==session.actor)fail('PERMISSION_DENIED','只有计划负责人或管理员可调整所属项目组');
  }
  if(e.mode==='preview')return {data:{endpoint,action:actions[op],params:p},serverVerified:false};
- await this.options.beforeSubmit?.();trace.submitted=true;await this.request(endpoint,'POST',{...p,action:actions[op]});
+ await this.options.beforeSubmit?.();trace.submitted=true;
+ try{await this.request(endpoint,'POST',{...p,action:actions[op]});}
+ catch(error){if(op==='project.create'&&['TARGET_TRASHED','VERSION_CONFLICT'].includes(error.code))error.outcome='not_executed';throw error;}
+ if(op==='project.create')trace.projectPosted=true;
  const data=await this.request(endpoint),groups=Array.isArray(data)?data:data.groups||[];let verified=false;
  if(op==='project.create')verified=groups.filter(g=>g.number===p.number&&g.name===p.name&&g.owner===p.owner).length===1;
  if(op==='project.assignPlan'){const plans=await this.request('/api/plans');verified=plans.some(x=>x.id===p.planId&&(x.projectGroupId||'')===p.groupId);}

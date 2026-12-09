@@ -72,7 +72,14 @@ export async function dispatch(p,name,args,catalog=apiCatalog){
       return {...row,expectedUsername,username,actor,verified,session,message,browserVersion};}
     catch(error){return {...row,verified:false,message:error.message};}
   }));
-  if(name==='mdy_batch')return multi(args,resolve,{check,loadBatch:loadPreviewBatch,ledger});
+  if(name==='mdy_batch')return multi(args,resolve,{check,loadBatch:loadPreviewBatch,ledger,reconcile:async(cfg,id,reserved,deadline)=>{
+    const lookup=domainRequest(domains.find(t=>t.name==='mdy_system'),{op:'system.status',params:{requestId:reserved.requestId}});
+    const {jobId}=await call(cfg,lookup.wire,lookup.args,Math.max(1,deadline-Date.now()));
+    const receipt=await observeReceipt(cfg,jobId,deadline),step=receipt.result?.steps?.[0];
+    if(step?.status!=='success'||step.data?.requestId!==reserved.requestId)return false;
+    return ledger.settle(id,{id:reserved.jobId,kind:'execute',status:'completed',result:step.data,
+      historyResolved:step.historyReconciledRequestId===reserved.requestId});
+  }});
   if(name==='mdy_read_batch'){
     const command=readBatchRequest(args);
     return call(await checked(args.accountId),'xutu_read',{command});

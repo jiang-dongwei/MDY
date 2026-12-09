@@ -16,7 +16,7 @@ import {collectCompatibility,probeNativeCompatibility} from './compatibility.js'
 import {createUpdateChecker} from './updates.js';
 import {LocalStore,accountKey} from './local-store.js';
 import {createTerminalStorage} from './terminal-storage.js';
-import {HistoryManager,isBusinessWrite} from './history.js';
+import {HistoryManager,isBusinessWrite,legacyWriteRefusal} from './history.js';
 import {rememberedLogin,triggerLogin} from './remember-login.js';
 import {capturePage,pageChunk,releasePageExport} from './html-export.js';
 const privateStore=globalThis.mdyDesktopPrivateStore ?? new LocalStore();
@@ -111,7 +111,9 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  if(s.op==='system.capabilities'||s.op==='site.capabilities')return {data:{api:Object.keys(reads).concat(writes,['site.context','site.tabs','site.compatibility','site.permissions']),local:Object.keys(parameterSchemas).filter(op=>op.startsWith('site.html.')||['history.list','history.diff','history.undo','history.redo','history.restorePoint','history.resolvePending','history.preview','history.pending'].includes(op)),unavailable:['plan.delete permanent','user.create','user.update','user.disable','role.*','schedule.recalculate','server history'],testStatus:'contract observed; test status varies by operation; see docs/LIVE_TEST_RESULTS.md'},serverVerified:false};
  if(s.op==='system.logs'||s.op==='system.status'){
   const requestId=s.params?.requestId,job=await store.get('job:'+(batch?.scope?batch.scope+':':'')+requestId);
-  const reconciled=batch?.actor&&await new HistoryManager(privateStore).settled(batch.actor,requestId);
+  const history=new HistoryManager(privateStore);
+  const reconciled=batch?.actor&&(await history.settled(batch.actor,requestId)||
+   legacyWriteRefusal(batch.actor,(await history.state(batch.actor)).pending,job));
   return {data:job?.result||{status:job?'unconfirmed':'not_found',message:job?'此请求已有执行记录但未确认完成；只读核对，不自动重发。':'没有找到执行记录；不代表网站未修改。'},...(reconciled?{historyReconciledRequestId:requestId}:{}),serverVerified:false};
  }
  if(s.op==='system.backup.get')return {data:await store.get('snapshot:'+s.params.backupId)||null,serverVerified:false};
@@ -150,7 +152,7 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  before:async(e,ctx)=>{
  if(!e.steps.some(isBusinessWrite)||['validate','preview'].includes(e.mode))return ctx;
  if(e.steps.some(s=>['history.undo','history.redo','history.restorePoint','history.resolvePending','history.preview','history.pending'].includes(s.op)))fail('INVALID_SCHEMA','历史恢复与业务写入请分成独立批次。');
- const history=new HistoryManager(privateStore,(...args)=>request(ctx.tab,...args));
+ const history=new HistoryManager(privateStore,(...args)=>request(ctx.tab,...args),{lookupRequest:id=>store.get('job:'+ctx.scope+':'+id)});
  const prepared=await history.prepare(ctx.actor,e);return {...ctx,history,prepared};
  },
  after:async(e,result,ctx)=>ctx?.prepared?ctx.history.finish(ctx.actor,ctx.prepared,e,result):undefined

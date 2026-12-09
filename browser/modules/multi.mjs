@@ -20,6 +20,7 @@ export function conflictKeys(preview){
   add('plan',step.target?.id);
   add('plan',p.planId);
   switch(step.op){
+    case 'records.changeCompletion':add('task',p.taskId);break;
     case 'records.linkNode':add('task',p.taskId);add('project',p.before?.projectId);break;
     case 'records.submit':
       if(p.action==='create'){add(p.kind==='task'?'project':'project-number',p.payload?.projectId??p.payload?.referenceNumber);break;}
@@ -45,7 +46,7 @@ const targetBlocked=new Set([...uncertain,'pending','blocked','not_executed','in
 const itemKey=item=>JSON.stringify([item?.accountId,item?.previewJobId]);
 const dependencyMet=status=>['success','no_change'].includes(status);
 
-export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loadBatch,execute=executePreview,ms=budgetMs,ledger,readReceipt=call}={}){
+export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loadBatch,execute=executePreview,ms=budgetMs,ledger,readReceipt=call,reconcile}={}){
   if(!Array.isArray(args.items)||!args.items.length||args.items.length>30||typeof args.approval!=='string'||!args.approval.trim()||
     (args.allowReview!==undefined&&typeof args.allowReview!=='boolean')||(args.allowUnclassified!==undefined&&typeof args.allowUnclassified!=='boolean'))throw Error('需要 1 至 30 条预览和本次确认');
   const seen=new Map(),accounts=new Map(),rows=[];
@@ -125,6 +126,8 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
               if(receipt?.id===blocked.jobId&&((original&&original===blocked.requestId)||
                 (!original&&writeStatus(receipt.result)==='not_executed'))&&
                 useLedger.settle(accountId,receipt))blocked=useLedger.reserve(reservation);
+              else if(reconcile&&blocked.requestId&&Date.now()<deadline&&
+                await reconcile(cfg,accountId,blocked,deadline))blocked=useLedger.reserve(reservation);
             }
           }
         }

@@ -1,5 +1,5 @@
 import {fail} from './core.js';
-import {commissionRead,workspacePath} from './workspace.js';
+import {commissionRead,taskCompletionRead,workspacePath} from './workspace.js';
 
 function requireData(condition,description){
   if(!condition)fail('INVALID_SITE_DATA',description);
@@ -69,6 +69,25 @@ function commissionSummary(data,projectId){
   return {projectId,projectKind:data.p.kind,currency:'CNY',amountUnit:'fen',implemented,versions};
 }
 
+async function taskCompletionStatus(data,taskId,session){
+  requireData(typeof data?.enabled==='boolean','站点未返回任务完成审核的启用状态');
+  if(!data.enabled)return {taskId,enabled:false,availableActions:[]};
+  const {task,review}=data;
+  requireData(typeof task?.number==='string'&&task.number&&(task.id===undefined||task.id===taskId),
+    '站点未返回对应任务的完成审核记录');
+  const state=review?.state??null;
+  const availableActions=[];
+  const hasCycle=Number.isSafeInteger(review?.cycle)&&review.cycle>=1;
+  if(data.canSubmit===true&&(!review||hasCycle&&['missing','returned'].includes(state)))availableActions.push('submit');
+  if(data.approver===true&&hasCycle&&state==='pending')availableActions.push('reject','approve');
+  const bytes=new TextEncoder().encode(JSON.stringify([session.username,session.actor,data.review,data.task,data.engineering,data.events]));
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  const revision=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  return {taskId,revision,enabled:true,taskNumber:task.number,taskStatus:task.status??null,
+    actualCompletionDate:task.completedAt??null,reviewDate:review?.completion_date??null,
+    reviewState:state,reviewCycle:review?.cycle??null,availableActions};
+}
+
 export async function readWorkspace(request,op,params,session){
   let data;
   try{data=await request(workspacePath(op,params));}
@@ -77,11 +96,11 @@ export async function readWorkspace(request,op,params,session){
     if(op===commissionRead)fail(error.code||'SERVER_ERROR','当前账号未能读取该项目的提成分配');
     throw error;
   }
-  if(op===commissionRead){
+  if(op===commissionRead||op===taskCompletionRead){
     const latest=await request('/api/session');
     if(latest?.actor!==session.actor||latest.username!==session.username||latest.mustChangePassword)
-      fail('HISTORY_CONTEXT_MISMATCH','账号状态发生变化，未返回提成分配信息');
-    return commissionSummary(data,params.projectId);
+      fail('HISTORY_CONTEXT_MISMATCH',op===taskCompletionRead?'账号状态发生变化，未返回完成审核信息':'账号状态发生变化，未返回提成分配信息');
+    return op===taskCompletionRead?taskCompletionStatus(data,params.taskId,session):commissionSummary(data,params.projectId);
   }
   if(op==='records.requestPage')return requestPage(data,params);
   if(op==='records.boardPage')return boardPage(data,params);

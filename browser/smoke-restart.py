@@ -893,6 +893,10 @@ def smoke(args, directory, report):
             fresh_mcp = StdioMcp([mcp_command["command"], *mcp_command["args"]], env, directory)
             try:
                 require(fresh_mcp.call("initialize")["serverInfo"] == new_mcp, "New Codex MCP connection failed")
+                if target == '0.9.37':
+                    tools = fresh_mcp.call('tools/list')['tools']
+                    ops = next(t for t in tools if t['name']=='mdy_records')['inputSchema']['properties']['op']['enum']
+                    require({'records.taskCompletion','records.changeCompletion'}.issubset(ops), 'New MCP lacks completion operations')
             finally:
                 fresh_mcp.close()
             require(read(home / "mcp-config.json") == mcp_config and codex_file.read_bytes() == codex_before,

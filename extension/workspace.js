@@ -20,9 +20,11 @@ const reviewFields = {kind:{enum:['','project','task']},status:{enum:['','pendin
 const boardList = {...pagination,kind:text,q:text};
 const codexList = {page,q:text,...grid};
 export const commissionRead='records.commissionSummary';
+export const taskCompletionRead='records.taskCompletion';
 
 const routes = {
   'records.projectTaskTypes':['/api/records/project-task-types',{projectId:id},['projectId']],
+  [taskCompletionRead]:['/api/records/tasks',{taskId:{...id,pattern:'^[A-Za-z0-9_-]+$'}},['taskId']],
   'records.trash':['/api/trash',{}],
   'records.projectTodos':['/api/records/project-todos',{...pagination,...grid,projectNumber:text,pendingOnly:{type:'boolean'}}],
   'records.projectPage':['/api/records/projects',recordList],
@@ -45,6 +47,7 @@ const routes = {
 export const workspaceReads = Object.fromEntries(Object.entries(routes).map(([op,[url]])=>[op,url]));
 export const workspaceSchemas = Object.fromEntries(Object.entries(routes).map(([op,[,fields,required]])=>[op,contract(fields,required)]));
 workspaceSchemas['records.projectCodex']={...workspaceSchemas['records.projectCodex'],oneOf:[contract(codexList),contract({page,id},['id'])]};
+workspaceSchemas['records.changeCompletion']=contract({taskId:{...id,pattern:'^[A-Za-z0-9_-]+$'},action:{enum:['submit','approve','reject']},before:{type:'object'},note:text,completedAt:id,evidence:{type:'array',items:contract({name:id,url:id,category:text},['name','url'])}},['taskId','action','before']);
 workspaceSchemas['records.claimNumber']=contract({kind,title:id},['kind','title']);
 workspaceSchemas['records.linkNode']=contract({taskId:id,planId:id,nodeId:text,nodeLinks:{type:'array',items:contract({nodeId:id,isKey:{type:'boolean'}},['nodeId','isKey'])},removeNodeIds:{type:'array',minItems:1,maxItems:100,uniqueItems:true,items:id},before:{type:'object'}},['taskId','planId','before']);
 
@@ -60,6 +63,7 @@ export function workspacePath(op,params={}) {
   const [url,fields] = routes[op];
   if(op==='records.projectTaskTypes')return url+'?id='+encodeURIComponent(params.projectId);
   if(op==='records.projectNodes')return url+'/'+encodeURIComponent(params.projectId)+'/nodes';
+  if(op===taskCompletionRead)return url+'/'+encodeURIComponent(params.taskId)+'/completion';
   if(op===commissionRead)return url+'/'+encodeURIComponent(params.projectId);
   if(op==='records.requestPage'||op==='records.boardPage')return url; // Website loads its visible list before filtering.
   const query=new URLSearchParams();

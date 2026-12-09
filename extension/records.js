@@ -3,8 +3,10 @@ import {assert,fail,equivalent,validDate,operationId} from './core.js';
 import {nodePermission,todoPermission,permission,recordReviewPermission,recordSubmissionPermission} from './permissions.js';
 import {changeProjectTaskType} from './project-task-types.js';
 
+import {changeCompletion} from './task-completion.js';
+
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests'};
-export const recordWrites = ['records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
+export const recordWrites = ['records.changeCompletion','records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
 export function isDuplicateNodeRequestRejection(error) {
  return error?.code==='VERSION_CONFLICT' &&
     error.message==='服务器 HTTP 409：该任务已有节点关联申请待负责人审核，请先处理现有申请';
@@ -48,6 +50,7 @@ export function isProjectStatusUpdate(params, before) {
 export const normalizeRecordPlanId = value => value === null ? '' : value;
 
 export async function runRecord(request, step, envelope,session) {
+ if(step.op==='records.changeCompletion')return changeCompletion(request,step,envelope,session);
  if(step.op==='records.setProjectTaskType')try{return await changeProjectTaskType(request,step,envelope,session);}
  catch(error){error.outcome??='not_executed';throw error;}
  if(['records.submitProjectStage','records.excludeProjectCheck'].includes(step.op))
@@ -192,8 +195,14 @@ export async function runRecord(request, step, envelope,session) {
   }
   return {data:{record:saved,notice,status:saved.status||'linked'},serverVerified:true};
  }catch(error){
-  const explicitRejection=['PERMISSION_DENIED','VERSION_CONFLICT'].includes(error.code);
-  error.outcome??=(!cancel&&(explicitRejection||error.code==='INVALID_SITE_DATA'))||(!posted&&explicitRejection)?'not_executed':'unconfirmed';
+  if(cancel&&!posted&&error.code==='VERSION_CONFLICT'&&
+     error.message==='服务器 HTTP 409：请通过完成审核处理此任务的验收状态或完成日期'){
+   error.code='UNSUPPORTED_BY_SITE';
+   error.message='官网拒绝普通取消，且当前完成审核流程没有取消操作。可用 records.taskCompletion 核对审核状态。';
+   error.outcome='not_executed';
+  }
+  const explicitRejection=['PERMISSION_DENIED','VERSION_CONFLICT','TARGET_TRASHED'].includes(error.code);
+  error.outcome??=!posted&&(explicitRejection||!cancel&&error.code==='INVALID_SITE_DATA')?'not_executed':'unconfirmed';
   throw error;
  }
 }
