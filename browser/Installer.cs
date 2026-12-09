@@ -21,13 +21,22 @@ internal static class Installer {
             if(!CreateHardLink(target,file,IntPtr.Zero))File.Copy(file,target);
         }
     }
-    static void Shortcut(string folder) {
+    static void Shortcut(string folder,string version,bool existingOnly=false) {
+        var file=Path.Combine(folder,"MDY 计划站.lnk");
+        if(existingOnly&&!File.Exists(file))return;
         Directory.CreateDirectory(folder);
         var type=Type.GetTypeFromProgID("WScript.Shell",true);
         dynamic shell=Activator.CreateInstance(type);
-        dynamic link=shell.CreateShortcut(Path.Combine(folder,"MDY 计划站.lnk"));
-        link.TargetPath=Path.Combine(Paths.Root,"MDYPlan.exe");link.WorkingDirectory=Paths.Root;
-        link.Description="MDY 计划站专用浏览器";link.Save();
+        dynamic link=shell.CreateShortcut(file);
+        var launcher=Path.Combine(Paths.Root,"MDYPlan.exe");
+        if(existingOnly){
+            if(!String.Equals((string)link.TargetPath,launcher,StringComparison.OrdinalIgnoreCase))return;
+        }else{
+            link.TargetPath=launcher;link.WorkingDirectory=Paths.Root;
+            link.Description="MDY 计划站专用浏览器";
+        }
+        link.IconLocation=Path.Combine(Paths.VersionDir(version),@"browser\desktop\plan.ico")+",0";
+        link.Save();
     }
     private sealed class ProgressWindow : Form {
         readonly Label message = new Label { Dock=DockStyle.Top, Height=28, Text="正在准备 MDY 计划站…" };
@@ -159,8 +168,8 @@ internal static class Installer {
                     Paths.Point("current",version);
                     if(before!=version)switchedTo=version;
                     if(!test&&!update&&before==null){
-                        Shortcut(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-                        Shortcut(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+                        Shortcut(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),version);
+                        Shortcut(Environment.GetFolderPath(Environment.SpecialFolder.Programs),version);
                     }
                 }
             }
@@ -176,6 +185,12 @@ internal static class Installer {
             if(progress!=null)progress.Report(activeSession?"更新已就绪，下次打开生效。":"安装完成，正在打开…");
             if(restart||(!test&&!update&&!activeSession))StartBrowser(Paths.Current("current"));
             else if(unchanged&&!test&&!update)Process.Start(Paths.Command(Path.Combine(Paths.Root,"MDYPlan.exe")));
+            // Existing shortcuts do not block activation or restart, including if Explorer has locked one.
+            if(!test&&before!=null&&switchedTo!=null){
+                foreach(var folder in new[]{Environment.SpecialFolder.DesktopDirectory,Environment.SpecialFolder.Programs}){
+                    try{Shortcut(Environment.GetFolderPath(folder),switchedTo,true);}catch(Exception){}
+                }
+            }
             return 0;
         }catch(Exception e){
             if(test||prepare)Console.Error.WriteLine(e.ToString());
