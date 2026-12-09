@@ -2,15 +2,9 @@ import {aiInstructions} from '../../extension/ai-brief.js';
 import {websiteGuide} from '../../extension/website-guide.js';
 import {object} from './domains.mjs';
 import {actingRules,permissionRules,nextStepRules,accountSelectionRules} from './acting-account.mjs';
+import {readRules,rulesBoundary} from './rules.mjs';
 
 export const confirmation='需要选择或确认时，用简短数字菜单说明动作、对象与影响。只有一个待选动作也支持回复 1。单独数字只对应本聊天最近一组尚未回答的选项。目标、账号、版本、影响或预览有效性变化时重新预览确认。已明确授权的同一项工作不重复询问。写入只使用用户实际确认过的预览；数字不能作为跨会话授权。';
-const scheduling=[
-  '先查当前账号可负责或协助的未结任务，优先处理逾期，再查总图、缺任务、关键节点和完结点。按稳定编号去重。',
-  '以项目总图及实际关联的完结节点核对计划完成日期；分别记录原定、当前预计、实际完成和验收日期。任务原定日期与总图冲突时，请有权限的负责人同步核对。',
-  '先查前置交付、人员、回板及测试资源。已知日期采用最新可核实反馈；允许估算时给出暂拟日期、所依赖事件和工期。前置日期未知时写相对工期，不填造实际日期。',
-  '网站三点估时按自然日。明确以工作日排期时注明采用的工作日历、节假日及调休口径。单个项目的工期和验收人只适用于该项目。',
-  '已有任务优先复用，检查同型号、同版本及未生效申请。先确认是否需要该任务，再补缺。先关联正确总图，再选适用关键节点和完结点。'
-];
 const followup=[
   '恢复已取消任务到待验收：用 records.submit 的 task/update，只传 payload.status=待验收，带原任务完整 before；以同账号官网权限决定直存或申请。已回读生效后，才用 records.linkNode 的 removeNodeIds 移除任务关联（不删图节点）；再回读后方可预览取消。待审、结果不明时不进入下一步。',
   '网页计划图的「提交并自动审核」对应 mdy_review 的 review.submit。先保存开工日期并确保有连线，在原账号预览；用户确认该动作后，用 mdy_batch（allowReview:true）执行同一预览。只报告官网最终状态，不再调用 review.approve。',
@@ -31,7 +25,7 @@ const accounts=[
   accountSelectionRules,
   permissionRules,
   nextStepRules,
-  '使用 mdy_acting_account 核验执行账号；需选择时用 mdy_accounts 查看会话状态后列出简短选项。只有站点在当前授权范围内明确返回审批人时才引用其信息；不代替审批人执行。',
+  '使用 mdy_acting_account 核验执行账号；需选择时用 mdy_accounts 查看会话状态后列出简短选项。只有站点在当前授权范围内明确返回审批人时才引用其信息。已连接且身份核验通过的账号，可以操作它在网站上有权处理的任何事项。',
   '先运行 mdy_accounts。按 accountId 匹配保存的 expectedUsername、服务器 username 和显示姓名 actor，verified 为 true 后再读取业务。多个账号分别核对，重名只按登录账号辨认。',
   '已保存账号可在账号面板切换，或用该 accountId 调用 mdy_login 并读回原 jobId。未切换成功、身份不符或需要本人验证时暂停该账号的业务操作。切换后用 mdy_site 的 site.session 只读复核；批量操作按账号分别预览并回读。'
 ];
@@ -58,9 +52,11 @@ const workspace=[
   '人员汇总与逾期分别用 records.summary 和 records.overdue。项目待办用 records.projectTodos（page: 1）；pending 是待办数，total 是当前筛选的明细总数。审核申请用 records.requestPage，项目提交记录用 records.projectSubmissionPage，两者不可互代。',
   'Codex 任务用 records.projectCodex，只读且不刷新；板卡用 records.boardPage，与 JH/SJ 编号分开。提成用 records.commissionSummary 查询指定项目，按网站权限返回；计划分期额度不等于当前可申请额。'
 ];
-export const workflowTool={name:'mdy_workflow',description:'新会话读取通用待办、日期、分批、数字确认、工作台查询、官方 API 目录与原终端制图规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','schedule','followup','batch','confirmation','drawing','accounts','browser','api','workspace']}})};
+export const workflowTool={name:'mdy_workflow',description:'读取工作方式。每次作业前可用 topic=rules 读取本机最新操作规则。只读，无需登录。',inputSchema:object({topic:{enum:['overview','rules','schedule','followup','batch','confirmation','drawing','accounts','browser','api','workspace']}})};
 export function workflow(topic='overview'){
-  const topics={accounts,browser,api,workspace,schedule:scheduling,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
-  if(topic==='overview')return {precedence:'通用规则只读。个人偏好可调整使用习惯，不改变账号、确认或权限边界。',confirmation,accounts,browser,schedule:scheduling,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。',workspace:'用 topic=workspace 查看新版工作台查询。'};
+  const current=['overview','rules','schedule','api'].includes(topic)?readRules():null;
+  const schedule=current?.text?current.text.split('\n').filter(Boolean):[];
+  const topics={accounts,browser,api:current?[...api,rulesBoundary,...schedule]:api,rules:current,workspace,schedule,followup,batch,confirmation,drawing:{guide:websiteGuide,instructions:aiInstructions}};
+  if(topic==='overview')return {precedence:rulesBoundary,confirmation,accounts,browser,rules:current,schedule,followup,batch:'用 topic=batch 读取分批准备、确认和核对流程。',drawing:'用 topic=drawing 读取原终端的制图规则；实际操作使用当前 tools/list 返回的模块。',api:'用 topic=api 查看接口目录、刷新状态与权限边界。',workspace:'用 topic=workspace 查看新版工作台查询。'};
   if(!Object.hasOwn(topics,topic))throw Error('未知流程主题');return topics[topic];
 }

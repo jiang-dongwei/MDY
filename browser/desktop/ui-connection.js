@@ -30,7 +30,7 @@ cards.set('connect',async()=>{
       copy.hidden=result.registered;status(result.registered?'连接完成':result.message);
     }catch(error){copy.hidden=false;throw error;}
   },true);
-  footer.append(connect,copy);
+  footer.append(connect,actionButton('复制提示词',async()=>status(await api('copyConnectionPrompt'))),copy);
   const named=accounts.filter(account=>account.account);
   if(!named.length){list.append(el('p','请先从「账号」登录计划站。'));connect.disabled=true;}
   for(const account of named){

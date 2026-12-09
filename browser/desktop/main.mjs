@@ -24,6 +24,8 @@ import {shellStatePublisher} from './shell-state.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
+import {connectionPrompt} from '../modules/connection-prompt.mjs';
+import {readRules,saveRules} from '../modules/rules.mjs';
 import {connectAccounts,connectionPlan} from './connect-account.mjs';
 import {readPreferences,savePreferences} from '../modules/preferences.mjs';
 import {projectTemplateDOM,templateReader} from './template-plan.mjs';
@@ -98,7 +100,7 @@ function captionOverlay(theme){
   return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
 }
 const views=new Map(), timers=[], recentTabs=new Set();
-const panels=new Set(['connect','accounts','login','preferences','guide','updates','settings','downloads','error']);
+const panels=new Set(['connect','accounts','login','preferences','guide','updates','rules','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function openApiAccess(){
@@ -131,7 +133,7 @@ function broadcast(){if(!win||win.isDestroyed())return;const state=model();
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
   const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
-  const bottomOffset={settings:58,updates:108,guide:158}[panelKey];
+  const bottomOffset={settings:58,rules:108,updates:158,guide:208}[panelKey];
   const y=bottomOffset?h-height-bottomOffset:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
   panel.setBounds({x:w-52-width-5,y:Math.max(contentTop+3,Math.min(h-height-6,y)),width,height});
 }
@@ -337,7 +339,7 @@ async function actions(op,value){
     case 'guideTopics':return guideTopics;
     case 'copyGuidePhrase':
       if(!Object.hasOwn(guidePhrases,value))throw Error('未知话术');
-      clipboard.writeText(guidePhrases[value]);return;
+      clipboard.writeText(['connect','setup','follow'].includes(value)?connectionPrompt(guidePhrases[value]):guidePhrases[value]);return;
     case 'github':{
       hidePanel();
       const url='https://github.com/'+settings.repository;
@@ -393,6 +395,9 @@ async function actions(op,value){
       return;
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
+    case 'copyConnectionPrompt':clipboard.writeText(connectionPrompt());return '连接提示词已复制';
+    case 'rulesRead':return readRules();
+    case 'rulesSave':return saveRules(value);
     case 'accessIds':return connectionIds();
     case 'officialApiInfo':{
       const a=profile(value);if(!identities.describe(a).account)throw Error('请先登录该账号');
@@ -620,6 +625,8 @@ async function boot(){
     if(['signIn','forgetLogin'].includes(op)&&!(panelSender&&drawer&&panelKey==='login'))throw Error('请先打开登录面板');
     if(op==='logout'&&!(panelSender&&drawer&&panelKey==='accounts'&&foreground()))throw Error('请在账号面板退出');
     if(op==='connect'&&!(panelSender&&drawer&&panelKey==='connect'&&foreground()))throw Error('请先打开连接面板');
+    if(['rulesRead','rulesSave'].includes(op)&&!(panelSender&&drawer&&panelKey==='rules'))throw Error('请先打开规则面板');
+    if(op==='copyConnectionPrompt'&&!(panelSender&&drawer&&panelKey==='connect'))throw Error('请先打开连接面板');
     return actions(op,val);
   });
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);

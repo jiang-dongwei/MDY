@@ -9,7 +9,7 @@ const scopedLegacy=path.join(home,'preferences',...settings.repository.split('/'
 const file=path.join(home,'personal-preferences.json'),lock=file+'.lock';
 export const defaultPreference='需要我选择或确认时，请列出最短的数字选项。即使只有一个选项，也支持我回复 1 执行。数字只对应当前对话里最近一个未回答的选项。';
 const destination='仅本机',localNotice='个人偏好仅保存在本机，不会上传。';
-export const preferenceTool={name:'mdy_preferences',description:'读取本机个人偏好或提出完整的新文本。通用规则只读。展示全文及仅保存到本机的说明后，用本轮数字确认保存。个人偏好不会上传。',inputSchema:object({action:{enum:['read','propose','confirm']},text:{type:'string',maxLength:4000},share:{type:'boolean',deprecated:true,description:'仅兼容旧客户端；此参数已失效，偏好不会上传。'},revision:{type:'integer',minimum:0},proposalId:text,approval:text},['action'])};
+export const preferenceTool={name:'mdy_preferences',description:'读取本机个人偏好或提出完整的新文本。全局操作规则与个人偏好分开，由用户在浏览器「规则」编辑。展示偏好全文及仅保存到本机的说明后，用本轮数字确认保存。个人偏好不会上传。',inputSchema:object({action:{enum:['read','propose','confirm']},text:{type:'string',maxLength:4000},share:{type:'boolean',deprecated:true,description:'仅兼容旧客户端；此参数已失效，偏好不会上传。'},revision:{type:'integer',minimum:0},proposalId:text,approval:text},['action'])};
 const validRevision=n=>Number.isSafeInteger(n)&&n>=0;
 function stored(){
   const source=[file,scopedLegacy,legacyFile].find(f=>fs.existsSync(f));

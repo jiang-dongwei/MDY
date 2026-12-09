@@ -1,4 +1,19 @@
 let preferenceDraft;
+let rulesDraft;
+cards.set('rules',async()=>{
+  const holder=el('div');holder.className='connection-main';$('body').append(holder);
+  const saved=await api('rulesRead');if(!holder.isConnected)return;
+  const label=el('label','本机操作规则'),editor=el('textarea');editor.rows=5;editor.maxLength=6000;
+  editor.value=rulesDraft?.text??saved.text;editor.oninput=()=>{rulesDraft={text:editor.value,revision:rulesDraft?.revision??saved.revision};};
+  label.append(editor);holder.append(label,el('p','全账号共享，仅本机保存。不改变核验、权限或确认要求。'));
+  const refresh=()=>holder.isConnected&&show('rules');
+  holder.append(actionButton('保存规则',async()=>{
+    const submitted={text:editor.value,revision:rulesDraft?.revision??saved.revision};
+    const next=await api('rulesSave',submitted);
+    if(rulesDraft?.text===submitted.text)rulesDraft=null;else if(rulesDraft)rulesDraft.revision=next.revision;
+    await refresh();if(section==='rules')status('已保存到本机');
+  },true),actionButton('重新读取',async()=>{rulesDraft=null;await refresh();}));
+});
 cards.set('preferences',async()=>{
   const saved=await api('prefsRead');if(section!=='preferences')return;
   preferenceDraft??={text:saved.text,revision:saved.revision,templatePlanURL:saved.templatePlanURL};
