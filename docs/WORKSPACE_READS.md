@@ -18,6 +18,14 @@
 - `records.boardPage` 对 `/api/boards` 返回的板卡记录按 `kind` 和 `q`（板号或任一版本正式名称）过滤，再按服务器原顺序分页（默认 50 条）。`categories` 是站点返回的板卡类别；与 JH/SJ 编号是独立功能。没有领取、改名或新增版本操作。
 - 这两种结果标记 `scope: "server_returned_visible_list"`。`total` 是过滤后、分页前的数据量，只覆盖服务器本次提供的可见列表；不冒充全站总数，不构造跨页 `sums`，也不模拟审核表的当前页列控件。
 
+## 项目总图、任务自有图、节点关联
+
+用 `mdy_records` 或 `mdy_read_batch` 调用 `records.projectGraphs`，传入项目稳定 `projectId`。`project.overviewPlanId` 是项目总图，`tasks[].ownPlanId` 是任务自有图，`tasks[].projectNodeAssociation` 是任务关联的图和节点。三个字段分别来自网站记录。项目总图为空不代表任务没有自有图。结果只覆盖当前账号可见的记录。
+
+查生产任务时，可加 `production: {"model":"型号原值","quantity":7,"batch":"批次原值"}`。`productionMatch` 给出可见候选，只有 `status: "matched"` 才给出唯一任务 ID。仅识别任务主题、任务标题、候选图标题中的明确标签，如 `型号：DEMO；数量：7；批次：LOT-B`；不从无标签数字、日期或型号尾缀推断数量和批次。
+
+挂生产任务自有图仍走 `records.link` 的预览、确认、执行流程，提供 `kind: "task"`、任务 `targetId`、目标 `planId`、完整 `before` 和同一份 `production`。预览和执行都会重新核对任务及候选图；证据不足、冲突、重复，或候选图已有其他用途时不写入。此处不创建图、不修改项目总图、不设置节点关联。
+
 ## 项目提成分配
 
 `records.commissionSummary` 只接受单个明确的 `projectId`；网站拒绝访问时不重试其他端点或账号。返回该项目可见的已实施分配（含网站给出的 `available` 当前可申请额）和可见分配版本的应得、逐项质保金和分期。分配版本按网页的逐项 10% 取整口径计算质保金；本期与累计可发是分配表的计划额度，不等于当前可申请额。版本明细在站点提供相应字段时也返回客户项目毛利比例 `grossProfitRateBasisPoints` 和历史已发 `historicallyPaid`。金额以人民币分返回，百分比用基点。只读回执保留数据，持久执行日志仅保留查询状态。未接入领取、审批、预算、回款、验收或个人提成清单。

@@ -4,8 +4,9 @@ import {nodePermission,todoPermission,permission,recordReviewPermission,recordSu
 import {changeProjectTaskType} from './project-task-types.js';
 
 import {changeCompletion} from './task-completion.js';
+import {isProductionTask,matchProduction,planProductionEvidence,taskProductionEvidence} from './plan-relations.js';
 
-export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests'};
+export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests','records.projectGraphs':'/api/records/projects'};
 export const recordWrites = ['records.changeCompletion','records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
 export function isDuplicateNodeRequestRejection(error) {
  return error?.code==='VERSION_CONFLICT' &&
@@ -49,6 +50,23 @@ export function isProjectStatusUpdate(params, before) {
 }
 export const normalizeRecordPlanId = value => value === null ? '' : value;
 
+function verifyProductionLink(rows,current,plans,projects,p){
+ const reject=(code,message,diagnostic)=>{
+  throw Object.assign(Error(message),{code,outcome:'not_executed',...(diagnostic?{diagnostic}:{})});
+ };
+ if(!p.production)reject('INVALID_SCHEMA','生产任务挂图需核对型号、数量和批次');
+ assert(typeof current.projectId==='string'&&current.projectId.length>0,'生产任务缺少项目依据');
+ const localTasks=rows.filter(task=>task.projectId===current.projectId&&(task.id===current.id||isProductionTask(task)));
+ const task=matchProduction(localTasks,p.production,taskProductionEvidence);
+ const plan=matchProduction(plans.filter(row=>row.id===p.planId||Object.values(planProductionEvidence(row)).some(values=>values.size)),p.production,planProductionEvidence);
+ if(task.status!=='matched'||task.id!==current.id||plan.status!=='matched'||plan.id!==p.planId)
+  reject(task.status==='ambiguous'||plan.status==='ambiguous'?'TARGET_AMBIGUOUS':'VERSION_CONFLICT',
+   '型号、数量或批次不足或冲突；仅列候选，不关联计划',{task,plan,automaticRetry:false});
+ if(!Array.isArray(projects))reject('INVALID_SITE_DATA','不能核对候选图的项目总图关系');
+ if((current.planId&&current.planId!==p.planId)||projects.some(row=>row.planId===p.planId)||rows.some(row=>row.id!==current.id&&row.planId===p.planId))
+  reject('VERSION_CONFLICT','任务已有其他自有图，或候选图已被用作项目总图或其他任务自有图；不自动关联',{task,plan,automaticRetry:false});
+}
+
 export async function runRecord(request, step, envelope,session) {
  if(step.op==='records.changeCompletion')return changeCompletion(request,step,envelope,session);
  if(step.op==='records.setProjectTaskType')try{return await changeProjectTaskType(request,step,envelope,session);}
@@ -63,7 +81,7 @@ export async function runRecord(request, step, envelope,session) {
  if (link && meta.canAssociate!==true) fail('PERMISSION_DENIED');
  if (p.direct && meta.reviewer!==true) fail('PERMISSION_DENIED');
  if (envelope.execution?.backup) fail('UNSUPPORTED_BY_SITE','项目与任务申请暂不支持历史恢复');
- let current=null, kind=p.kind, action=p.action, targetId=p.targetId||'';
+ let current=null, linkTaskRows, kind=p.kind, action=p.action, targetId=p.targetId||'';
  if(review){
   current=(await request('/api/records/requests')).find(r=>r.id===p.requestId);
   if(!current)fail(meta.reviewer?'TARGET_NOT_FOUND':'PERMISSION_DENIED');
@@ -74,7 +92,8 @@ export async function runRecord(request, step, envelope,session) {
   const rows=await request(listPath(kind));
   current=rows.find(r=>r.id===targetId);
   if(!current)fail('TARGET_NOT_FOUND');
-  if(cancel&&rows.filter(r=>r.id===targetId).length!==1)fail('TARGET_AMBIGUOUS');
+  if((cancel||link&&kind==='task')&&rows.filter(r=>r.id===targetId).length!==1)fail('TARGET_AMBIGUOUS');
+  if(link&&kind==='task')linkTaskRows=rows;
  }
  if(current&&!equivalent(current,p.before))fail('VERSION_CONFLICT','记录已变化，请重新读取并预览');
  if(cancel && (current.status!==taskTransitionFrom.get(p.payload.status)||!meta.statuses?.includes(p.payload.status)))
@@ -110,7 +129,13 @@ export async function runRecord(request, step, envelope,session) {
    if(kind==='task')assert(payload.status===undefined&&payload.completedAt===undefined,'新任务状态由审核流程确定');
   }
  }
- if(link&&p.planId){const plans=await request('/api/plans');assert(plans.some(r=>r.id===p.planId),'关联计划必须使用稳定 ID');}
+ if(link&&p.production)assert(kind==='task'&&p.planId,'生产消歧仅适用于任务自有图的关联');
+ if(link&&p.planId){
+  const plans=await request('/api/plans');
+  assert(Array.isArray(plans)&&plans.some(r=>r.id===p.planId),'关联计划必须使用稳定 ID');
+  if(kind==='task'&&(p.production||isProductionTask(current)))
+   verifyProductionLink(linkTaskRows,current,plans,await request('/api/records/projects'),p);
+ }
  const endpoint=review?'/api/records/requests/'+encodeURIComponent(p.requestId)+'/review':link?'/api/records/link':'/api/records/requests';
  const body=review?{decision:p.decision,payload,note:p.note||''}:link?{kind,targetId,planId:p.planId}:{kind,action,targetId,payload,direct:p.direct||false};
  if(review&&p.decision==='reject')assert(p.note?.trim(),'退回需要原因');
@@ -121,7 +146,7 @@ export async function runRecord(request, step, envelope,session) {
   review?recordReviewPermission(current):recordSubmissionPermission(meta,step.op,p.direct?'direct':'review');
  const transitionRequests=cancel?await request('/api/records/requests'):null;
  if(cancel&&pendingTaskEdit(transitionRequests,targetId))fail('VERSION_CONFLICT','该任务已有修改或关联待审，请先核对原申请及实际生效状态。');
- if(envelope.mode==='preview')return {data:{before:current,after:body,notice,permission:previewPermission(),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before:current,after:body,notice,...(link&&p.production?{production:p.production}:{}),permission:previewPermission(),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
  const previousRequests=review?[]:transitionRequests??await request('/api/records/requests');
  const taskCreate=!review&&kind==='task'&&action==='create'&&!p.direct;
  const previousTaskIds=new Set(taskCreate?(await request(listPath('task'))).map(task=>task.id):[]);

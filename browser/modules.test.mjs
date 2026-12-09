@@ -46,6 +46,24 @@ test('read batch accepts validated reads only and returns individually verified 
 });
 const preview=(id,target)=>({previewJobId:id,command:{requestId:'req-'+id,steps:[{op:'records.linkNode',params:{taskId:target}}]}});
 const item=(accountId,previewJobId)=>({accountId,previewJobId});
+test('resume checks original dispatched receipt in original account and never replays; failed dependencies stay blocked',async()=>{
+ const a=item('qa-a','first'),b=item('qa-a','independent'),c={...item('qa-b','dependent'),dependsOn:[a]},sent=[],reads=[];
+ let receipt={id:'original',status:'dispatched',kind:'execute'};
+ const run=items=>multi({items,approval:'fixture'},id=>id,{
+   check:async(cfg,id)=>assert.equal(cfg,id),load:async(_cfg,id)=>preview(id,id),
+   execute:async(cfg,p)=>{sent.push([cfg,p.previewJobId]);return p.previewJobId==='first'?{status:'dispatched',jobId:'original',requestId:'req-first'}:{status:'success'};},
+   readReceipt:async(cfg,op,{jobId})=>{reads.push([cfg,op,jobId]);return receipt;}
+ });
+ const first=await run([a,b,c]);assert.deepEqual(first.results.map(r=>r.status),['dispatched','blocked','blocked']);
+ const tail=first.continuation;assert.deepEqual(tail.map(r=>[r.previewJobId,r.afterReceipts[0].require]),[['independent','settled'],['dependent','applied']]);
+ assert.deepEqual((await run(tail)).results.map(r=>r.status),['blocked','blocked']);
+ receipt={...receipt,status:'completed',result:{requestId:'req-other',outcome:'not_executed'}};
+ assert.deepEqual((await run(tail)).results.map(r=>r.status),['blocked','blocked']);
+ receipt.result={requestId:'req-first',code:'PREVIEW_EXPIRED',outcome:'not_executed'};
+ const resumed=await run(tail);assert.deepEqual(resumed.results.map(r=>r.status),['success','blocked']);
+ assert.equal(resumed.results[1].blockKind,'dependency_failed');assert.deepEqual(resumed.continuation,[]);
+ assert.deepEqual(sent,[['qa-a','first'],['qa-a','independent']]);assert.deepEqual(reads,Array(3).fill(['qa-a','xutu_result','original']));
+});
 const deferred=()=>{let resolve;return {promise:new Promise(ok=>{resolve=ok;}),resolve};};
 test('multi-account resolves scope before writing, overlaps independent accounts, and serializes same target across accounts',async()=>{
  const accepted=new Set(['a','b','c']);const resolve=id=>{if(!accepted.has(id))throw Error('scope');return id;};

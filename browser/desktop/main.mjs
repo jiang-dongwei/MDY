@@ -27,6 +27,7 @@ import {clientConfig} from '../client-setup.mjs';
 import {connectionPrompt} from '../modules/connection-prompt.mjs';
 import {readRules,saveRules,ruleLabels} from '../modules/rules.mjs';
 import {connectAccounts,connectionPlan} from './connect-account.mjs';
+import {dispatch} from '../modules/service.mjs';
 import {readPreferences,savePreferences} from '../modules/preferences.mjs';
 import {projectTemplateDOM,templateReader} from './template-plan.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
@@ -247,6 +248,11 @@ async function registerClient(){
   const {stdout}=await promisify(execFile)(path.join(root,'runtime/node.exe'),[path.join(here,'cli.mjs'),'connect',id],{windowsHide:true,encoding:'utf8'});
   return JSON.parse(stdout);
 }
+async function workspaceVerified(target,username){
+  if(!username)return false;
+  const info=await dispatch(null,'mdy_acting_account',{accountId:target});
+  return info.outcome==='selected'&&info.accountId===target&&info.username===username&&identities.describe(profile(target)).account===username;
+}
 async function logoutHere(){
   await identity.logout(()=>{invalidateRelay();business?.invalidate();issuance?.invalidate();},()=>save(logoutMarker,{signedOut:true}));
   await inspectSession();
@@ -398,6 +404,7 @@ async function actions(op,value){
     case 'rulesRead':return {...readRules(),labels:ruleLabels};
     case 'rulesSave':return saveRules(value);
     case 'accessIds':return connectionIds();
+    case 'workspaceVerified':return workspaceVerified(value,identities.describe(profile(value)).account);
     case 'officialApiInfo':{
       const a=profile(value);if(!identities.describe(a).account)throw Error('请先登录该账号');
       return official.info(a);
@@ -449,23 +456,26 @@ async function actions(op,value){
     case 'prefsRead':return readPreferences();
     case 'prefsSave':return savePreferences(value);
     case 'connect':{
-      const known=profiles().filter(a=>identities.describe(a).account),current=known.some(a=>a.id===id)&&(await identity.inspect().catch(()=>null))?.verified?id:null;
-      const plan=connectionPlan(known.map(a=>a.id),connectionIds(),current,value);
+      await identity.inspect().catch(()=>null); // First website login can bind this profile here.
+      const known=profiles().filter(a=>identities.describe(a).account);
+      const plan=connectionPlan(known.map(a=>a.id),connectionIds(),id,value);
       if(plan.choices)return plan;
       return connectAccounts(plan.targets,{
-        start:async targets=>{for(const target of targets){
+        start:async target=>{
           if(target===id&&!([...views.values()].some(v=>siteURL(v.webContents.getURL()))))create(start);
           if(target!==id&&!life(profile(target)))spawnAccount(target,true);
-        }},
+        },
         inspect:async target=>{
           const a=profile(target),end=Date.now()+18000;
           do{try{
             const info=await readIdentity(read(path.join(a.dir,'connection.json')),target,false,Math.min(end,Date.now()+8000));
-            if(info.bridge==='connected')return info;
+            // Concurrent panel/status reads can race a short-lived session check. Retry only
+            // transient verification failures, never substitute another account or log in.
+            if(info.bridge==='connected'&&info.session!=='verification_failed')return {...info,expectedUsername:identities.describe(a).account};
           }catch{}
           await new Promise(ok=>setTimeout(ok,Math.max(0,Math.min(300,end-Date.now()))));}while(Date.now()<end);
           throw Error(identities.describe(a).name+' 未连通，请检查登录后重试');
-        },setup:registerClient,grant:targets=>saveConnectionIds(ids=>[...new Set([...ids,...targets])])});
+        },setup:registerClient,probe:workspaceVerified,grant:targets=>saveConnectionIds(ids=>[...new Set([...ids,...targets])])});
     }
     case 'tab':select(Number(value));return;
     case 'newTab':create(newTabPage);return;

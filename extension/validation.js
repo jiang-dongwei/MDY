@@ -1,5 +1,6 @@
 import {workspaceSchemas} from './workspace.js';
 import {permissionSchema} from './permissions.js';
+import {productionIdentitySchema} from './plan-relations.js';
 // Shared runtime parameter contracts; also exported as JSON Schema.
 const string={type:'string'}, nonempty={type:'string',minLength:1}, boolean={type:'boolean'};
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
@@ -8,6 +9,7 @@ const flowCheck=object({nodes:{type:'array',minItems:1,maxItems:100,items:object
 flowCheck.description='用户确认的目标图纸清单（已包含本次明确同意的修改），不上传网站；默认逐字、逐编号及逐直接箭头比较，未列出的辅助节点也会被拒绝。kind区分完成成果、原分类、事件和明确同意的辅助点。works是完整的一对一确认工作/连线/估时映射，不是允许AI自行拆分工期。缺少映射不能认证开工依赖或工期。';
 const node=object({id:nonempty,name:nonempty,content:string,ownerName:string},['id','name']);
 const edgeFields={fromNodeId:nonempty,toNodeId:nonempty,estimateDays:estimate,dashed:boolean,executor:string,actualCompleteDate:string};
+const {actualCompleteDate:_completion,...edgeEditFields}=edgeFields;
 const priority={enum:["","P1","P2","P3"]};
 const planFields={title:nonempty,priority,number:nonempty,owner:nonempty,startDate:string,deadlineDate:string,status:{const:'draft'},nodes:{type:'array',items:node},edges:{type:'array',items:object(edgeFields,['fromNodeId','toNodeId','estimateDays'])}};
 export const parameterSchemas={
@@ -26,7 +28,7 @@ export const parameterSchemas={
  'node.renumber':object({mapping:{type:'array',items:object({from:nonempty,to:nonempty},['from','to'])},references:{type:'array',items:object({nodeId:nonempty,field:{enum:['name','content']},before:string,after:string},['nodeId','field','before','after'])}},['mapping']),
  'node.reorder':object({ids:{type:'array',items:nonempty,uniqueItems:true}},['ids']),
  'edge.create':object(edgeFields,['fromNodeId','toNodeId','estimateDays']),
- 'edge.update':object(edgeFields,['fromNodeId','toNodeId']),
+ 'edge.update':{...object(edgeEditFields,['fromNodeId','toNodeId']),description:'修改估时、执行人或连线类型；实际完成日期用 progress.complete。'},
  'edge.remove':object({fromNodeId:nonempty,toNodeId:nonempty},['fromNodeId','toNodeId']),
  'task.merge':object({nodeIds:{type:'array',items:nonempty,uniqueItems:true},name:nonempty,content:string,owner:string,executor:string,allowMilestones:boolean},['nodeIds','name']),
  'task.split':object({fromNodeId:nonempty,toNodeId:nonempty,nodes:{type:'array',items:node},segments:{type:'array',items:object({estimateDays:estimate,executor:string,dashed:boolean},['estimateDays'])},allowDurationChange:boolean},['fromNodeId','toNodeId','nodes','segments']),
@@ -55,9 +57,11 @@ for(const op of ['records.meta','records.projects','records.tasks','records.requ
 Object.assign(parameterSchemas,workspaceSchemas);
 parameterSchemas['records.submit']=object({kind:recordKind,action:{enum:['create','update']},targetId:nonempty,before:basis,payload:{oneOf:[projectPayload,taskPayload,taskTransitionPayload]},direct:boolean},['kind','action','payload']);
 parameterSchemas['records.review']=object({requestId:nonempty,before:basis,decision:{enum:['approve','reject']},payload,note:string},['requestId','before','decision']);
-parameterSchemas['records.link']=object({kind:recordKind,targetId:nonempty,before:basis,planId:string},['kind','targetId','before','planId']);
+parameterSchemas['records.link']=object({kind:recordKind,targetId:nonempty,before:basis,planId:string,production:productionIdentitySchema},['kind','targetId','before','planId']);
+parameterSchemas['records.projectGraphs']=object({projectId:nonempty,production:productionIdentitySchema},['projectId']);
 parameterSchemas['schedule.updateInputs']=parameterSchemas['plan.update'];
-parameterSchemas['progress.complete']=parameterSchemas['progress.update'];
+const progressEntry=parameterSchemas['progress.update'];
+parameterSchemas['progress.complete']={oneOf:[progressEntry,object({updates:{type:'array',minItems:1,maxItems:100,items:progressEntry}},['updates'])],description:'登记一条实际完成日期或用 updates 一次登记同一计划的多条，按一次版本保护提交。'};
 for(const op of ['graph.relations','graph.inspect','graph.simplify','plan.list','plan.get','plan.export','plan.archive','plan.restore','node.list','edge.list','progress.read','review.status','review.submit','review.approve','history.list','project.list','group.list','task.list','user.list','site.session','system.version','system.health','system.capabilities','site.inspect','site.capabilities','site.context','site.tabs','site.compatibility'])parameterSchemas[op]=object({});
 parameterSchemas['site.context']=object({projectGroups:{enum:['all','selected','omit']}});
 parameterSchemas['site.permissions']=permissionSchema;
@@ -100,6 +104,9 @@ export function checkSchema(schema,value,path='$'){
  return value;
 }
 export function validateStep(s){
+ const changes=s.op==='plan.batch'&&Array.isArray(s.params?.changes)?s.params.changes:[s];
+ if(changes.some(c=>c?.op==='edge.update'&&Object.hasOwn(c.params??{},'actualCompleteDate')))
+  throw Object.assign(Error('edge.update 不登记实际完成日期；请用 progress.complete 按目标连线预览并回读。'),{code:'INVALID_SCHEMA'});
  if(s.target?.version!==undefined&&s.target?.versionFrom!==undefined)invalid('版本依据只能选择version或versionFrom之一');
  if(parameterSchemas[s.op])checkSchema(parameterSchemas[s.op],s.params||{},s.op);
  if(s.op==='records.submit'&&s.params.action==='update'&&(!s.params.targetId||!s.params.before))invalid('修改记录需要targetId和完整before');

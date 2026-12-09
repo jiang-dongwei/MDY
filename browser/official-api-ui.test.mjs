@@ -22,7 +22,7 @@ test('connection uses inline account settings, preserves masked drafts, and has 
     if(op==='accounts')return [{id:'a',name:'示例账号',account:'sample',identity:{verified:true}},{id:'b',name:'另一个账号',account:'other'}];
     if(op==='accessIds')return ['a'];
     if(op==='accountRowState')return {verified:true};
-    if(op==='connect')return {registered:true,targets:['a']};
+    if(op==='connect')return {registered:true,rows:[{id:'a',connected:true}]};
     if(op==='officialApiInfo')return {configured:true,check:'available'};
     if(op==='officialApiVerify')return {configured:true,check:'available',outcome:value.token?'unauthorized':'available'};
   });
@@ -55,7 +55,7 @@ test('ambiguous footer action offers unchecked choices without an extra connect 
     if(op==='accounts')return ['b','c'].map(id=>({id,account:id}));
     if(op==='accessIds')return [];
     if(op==='accountRowState')return {verified:false};
-    if(op==='connect')return value?{targets:value,registered:true}:{choices:['b','c']};
+    if(op==='connect')return value?{rows:value.map(id=>({id,connected:true})),registered:true}:{choices:['b','c']};
   });
   await sleep(0);callbacks.panel('connect');await sleep(0);
   const button=doc.querySelector('.connection-footer button.primary');button.click();await sleep(0);
@@ -63,6 +63,18 @@ test('ambiguous footer action offers unchecked choices without an extra connect 
   button.click();await sleep(0);assert.equal(calls.filter(([op])=>op==='connect').length,1);
   boxes[1].checked=true;button.click();await sleep(0);assert.deepEqual([...calls.at(-1)[1]],['c']);
   assert.equal(doc.querySelector('.connection-choices'),null);
+});
+test('partial results name the unconnected account; retry submits only that account',async t=>{
+  const {doc,calls,callbacks}=fixture(t,(op,value)=>{
+    if(op==='accounts')return [{id:'a',account:'first'},{id:'b',account:'second'}];
+    if(op==='accessIds')return ['a'];
+    if(op==='connect')return {registered:true,rows:value?[{id:'b',connected:true}]:[{id:'a',connected:true},{id:'b',connected:false,message:'未核验'}]};
+  });
+  await sleep(0);callbacks.panel('connect');await sleep(0);
+  const btn=doc.querySelector('.connection-footer .primary');btn.click();await sleep(0);
+  assert.match(doc.querySelector('#message').textContent,/未连接 1 个。second：未核验/);
+  assert.equal(btn.textContent,'重试未连接账号');btn.click();await sleep(0);
+  assert.deepEqual([...calls.at(-1)[1]],['b']);assert.equal(doc.querySelector('#message').textContent,'本次工作区已连接 2 个');
 });
 test('account rows enter and logout by profile; login still automatically remembers password',async t=>{
   let verified=true;
@@ -104,7 +116,7 @@ test('rail puts accounts before connection and Rules tabs keep separate drafts a
 
 test('connection plan never silently adds all named accounts',()=>{
   const ids=['a','b','c'];
-  assert.deepEqual(connectionPlan(ids,['b','a'],'c'),{targets:['a','b']});
+  assert.deepEqual(connectionPlan(ids,['b','a'],'c'),{targets:['a','b','c']});
   assert.deepEqual(connectionPlan(ids,[],'b'),{targets:['b']});
   assert.deepEqual(connectionPlan(['c'],[],null),{targets:['c']});
   assert.deepEqual(connectionPlan(ids,[],null),{choices:ids});
@@ -116,13 +128,13 @@ test('one-click registers once and adds only targets with matching before and af
   for(const scenario of ['fresh','manual','wrong','changed','noBridge']){
     const scope=['a'],events=[];
     const run=()=>connectAccounts(['b','c'],{
-      start:async ids=>events.push(['start',...ids]),
-      inspect:async id=>{const username=scenario==='changed'&&events.some(([verb])=>verb==='setup')?'other':id;events.push(['verify',id]);return {accountId:scenario==='wrong'?'a':id,bridge:scenario==='noBridge'?'offline':'connected',verified:true,username,expectedUsername:username};},
+      start:async id=>events.push(['start',id]),probe:async(id,user)=>scope.includes(id)&&user===id,
+      inspect:async id=>{const username=scenario==='changed'&&events.some(([verb])=>verb==='setup')?'other':id;events.push(['verify',id]);return {accountId:scenario==='wrong'?'a':id,bridge:scenario==='noBridge'?'offline':'connected',verified:true,username,actor:username,expectedUsername:username};},
       setup:async ()=>{events.push(['setup']);return {registered:scenario!=='manual'};},
       grant:async ids=>{events.push(['grant',...ids]);scope.push(...ids);}
     });
-    if(['wrong','changed','noBridge'].includes(scenario)){await assert.rejects(run());assert.deepEqual(scope,['a']);}
-    else{assert.equal((await run()).registered,scenario!=='manual');assert.deepEqual(scope,['a','b','c']);assert.deepEqual(events.map(([verb])=>verb),['start','verify','verify','setup','verify','verify','grant']);}
+    if(['wrong','changed','noBridge'].includes(scenario)){assert.ok((await run()).rows.every(r=>!r.connected));assert.deepEqual(scope,['a']);}
+    else{const result=await run();assert.equal(result.registered,scenario!=='manual');assert.ok(result.rows.every(r=>r.connected));assert.deepEqual(scope,['a','b','c']);assert.equal(events.filter(([verb])=>verb==='setup').length,1);}
     assert.ok(events.every(([, ...ids])=>ids.every(id=>['b','c'].includes(id))));
   }
 });

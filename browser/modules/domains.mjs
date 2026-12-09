@@ -16,6 +16,7 @@ export const domains=[...groups].map(([domain,operations])=>({
 }));
 domains.find(tool=>tool.name==='mdy_review').description+=' 网页计划图「提交并自动审核」选 review.submit；预览后须明确确认，再用 mdy_batch（allowReview:true）提交同一预览。不要追加 review.approve。';
 domains.find(tool=>tool.name==='mdy_records').description+=' records.taskCompletion 按任务稳定 ID 查询完成审核；records.changeCompletion 使用最新完整 before 提交、通过或退回，预览确认后用 allowReview:true。提交需实际日期、非空说明和成果数组；退回需说明。完成审核没有取消；不模拟，也不改日期或节点替代取消。仅普通待验收任务在官网明确支持时可预览 records.submit 的 task/update、完整 before、payload={status:"已取消"}；遇官网拒绝即停止。';
+domains.find(tool=>tool.name==='mdy_records').description+=' records.projectGraphs 按项目稳定 projectId 分别查项目总图、任务自有图及节点关联；项目没有总图不代表任务没有分图。生产任务用 production:{model,quantity,batch} 消歧；证据不足或冲突不挂图。';
 export function domainRequest(tool,args){
   const operations=tool.inputSchema.properties.op.enum;
   if(!operations.includes(args.op))throw Error('操作与模块不符');

@@ -897,6 +897,12 @@ def smoke(args, directory, report):
                     tools = fresh_mcp.call('tools/list')['tools']
                     ops = next(t for t in tools if t['name']=='mdy_records')['inputSchema']['properties']['op']['enum']
                     require({'records.taskCompletion','records.changeCompletion'}.issubset(ops), 'New MCP lacks completion operations')
+                if target == '0.9.38':
+                    tools = {t['name']: t for t in fresh_mcp.call('tools/list')['tools']}
+                    require('afterReceipts' in tools['mdy_batch']['inputSchema']['properties']['items']['items']['properties'], 'Updated MCP lacks guarded continuation')
+                    result = mcp.call('tools/call', {'name':'mdy_progress','arguments':{'op':'progress.complete','schema':True}})
+                    contract = json.loads(result['content'][0]['text'])
+                    require(any('updates' in shape['properties'] for shape in contract['oneOf']), 'Persistent MCP did not load batch progress contract')
             finally:
                 fresh_mcp.close()
             require(read(home / "mcp-config.json") == mcp_config and codex_file.read_bytes() == codex_before,

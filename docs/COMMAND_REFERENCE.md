@@ -57,206 +57,6 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
-## plan.addOtherAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "assistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "assistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.setBusinessAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "expectedBusiness": {
-      "type": "string"
-    },
-    "businessAssistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "expectedBusiness",
-    "businessAssistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.addOtherAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "assistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "assistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.setBusinessAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "expectedBusiness": {
-      "type": "string"
-    },
-    "businessAssistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "expectedBusiness",
-    "businessAssistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.addOtherAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "assistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "assistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.setBusinessAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "expectedBusiness": {
-      "type": "string"
-    },
-    "businessAssistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "expectedBusiness",
-    "businessAssistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.addOtherAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "assistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "assistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.setBusinessAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "expectedBusiness": {
-      "type": "string"
-    },
-    "businessAssistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "expectedBusiness",
-    "businessAssistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.addOtherAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "assistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "assistant"
-  ],
-  "additionalProperties": false
-}
-```
-
-## plan.setBusinessAssistant
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "expectedBusiness": {
-      "type": "string"
-    },
-    "businessAssistant": {
-      "type": "string",
-      "minLength": 1
-    }
-  },
-  "required": [
-    "expectedBusiness",
-    "businessAssistant"
-  ],
-  "additionalProperties": false
-}
-```
-
 ## plan.create
 
 ```json
@@ -1046,16 +846,14 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     },
     "executor": {
       "type": "string"
-    },
-    "actualCompleteDate": {
-      "type": "string"
     }
   },
   "required": [
     "fromNodeId",
     "toNodeId"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "description": "修改估时、执行人或连线类型；实际完成日期用 progress.complete。"
 }
 ```
 
@@ -1640,6 +1438,25 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
   },
   "required": [
     "projectId"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.taskCompletion
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    }
+  },
+  "required": [
+    "taskId"
   ],
   "additionalProperties": false
 }
@@ -2393,6 +2210,68 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## records.changeCompletion
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "action": {
+      "enum": [
+        "submit",
+        "approve",
+        "reject"
+      ]
+    },
+    "before": {
+      "type": "object"
+    },
+    "note": {
+      "type": "string"
+    },
+    "completedAt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "taskId",
+    "action",
+    "before"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## records.claimNumber
 
 ```json
@@ -2913,6 +2792,30 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     },
     "planId": {
       "type": "string"
+    },
+    "production": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "quantity",
+        "batch"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "batch": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   },
   "required": [
@@ -2920,6 +2823,48 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     "targetId",
     "before",
     "planId"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.projectGraphs
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "production": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "quantity",
+        "batch"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "batch": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "required": [
+    "projectId"
   ],
   "additionalProperties": false
 }
@@ -2968,26 +2913,67 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 
 ```json
 {
-  "type": "object",
-  "properties": {
-    "fromNodeId": {
-      "type": "string",
-      "minLength": 1
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "fromNodeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toNodeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actualCompleteDate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fromNodeId",
+        "toNodeId",
+        "actualCompleteDate"
+      ],
+      "additionalProperties": false
     },
-    "toNodeId": {
-      "type": "string",
-      "minLength": 1
-    },
-    "actualCompleteDate": {
-      "type": "string"
+    {
+      "type": "object",
+      "properties": {
+        "updates": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "fromNodeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "toNodeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "actualCompleteDate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "fromNodeId",
+              "toNodeId",
+              "actualCompleteDate"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "updates"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "fromNodeId",
-    "toNodeId",
-    "actualCompleteDate"
   ],
-  "additionalProperties": false
+  "description": "登记一条实际完成日期或用 updates 一次登记同一计划的多条，按一次版本保护提交。"
 }
 ```
 
@@ -4218,16 +4204,14 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
                   },
                   "executor": {
                     "type": "string"
-                  },
-                  "actualCompleteDate": {
-                    "type": "string"
                   }
                 },
                 "required": [
                   "fromNodeId",
                   "toNodeId"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "description": "修改估时、执行人或连线类型；实际完成日期用 progress.complete。"
               }
             },
             "required": [

@@ -48,6 +48,21 @@ for (const [access,op] of [['assistants','progress.update'],['collaborators','pr
  });
 }
 
+test('edge.update refuses completion dates even inside plan.batch; four actual dates use one approved revision',async()=>{
+ const f=isolated('collaborators','progress.complete');
+ const current=f.record.current;
+ for(const n of ['4','5']){current.nodes.push({id:n,name:'node '+n,content:'',owner:''});current.edges.push({...current.edges[1],from:String(Number(n)-1),to:n});}
+ current.baseline=structuredClone({...current,baseline:null});f.record.forecastDate='2026-11-20';
+ const updates=current.edges.map((e,i)=>({fromNodeId:e.from,toNodeId:e.to,actualCompleteDate:`2026-11-0${i+2}`}));
+ const step=f.command.steps[0];step.op='plan.batch';step.params={changes:updates.map(params=>({op:'edge.update',params}))};
+ await assert.rejects(f.preview,/progress.complete/);assert.equal(f.posts().length,0);
+ const baseline=structuredClone(current.baseline);step.op='progress.complete';step.params={updates:updates.toReversed()};
+ assert.equal((await f.preview()).previewJobId,'p');assert.equal(f.posts().length,0);
+ const saved=await f.execute();assert.equal(saved.status,'success');assert.equal(f.posts().length,1);
+ const record=saved.steps[0].data;assert.deepEqual(record.current.edges.map(e=>e.completedAt),updates.map(x=>x.actualCompleteDate));
+ assert.deepEqual(record.current.baseline,baseline);assert.equal(record.review.status,'approved');assert.equal(record.forecastDate,'2026-11-20');
+});
+
 test('viewer is refused and revocation after preview prevents execution',async()=>{
  const viewer=isolated(null);
  const denied=await viewer.preview();

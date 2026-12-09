@@ -12,6 +12,13 @@ const release=(version,data='release')=>{
   const tag='browser-v'+version,name='MDY-Plan-Browser-'+version+'-win-x64.exe';
   return {tag_name:tag,assets:[{name,browser_download_url:'https://github.com/jiang-dongwei/MDY/releases/download/'+tag+'/'+name,digest:'sha256:'+createHash('sha256').update(data).digest('hex'),size:Buffer.byteLength(data)}],body:'更新说明'};
 };
+test('only proven pre-write expiration requests a new preview; ambiguous receipts never imply no write',async()=>{
+  const preview={previewJobId:'fixture',command:{requestId:'req',steps:[{op:'progress.complete'}]},result:{status:'success',steps:[{data:{permission:{decision:'direct'}}}]}};
+  for(const outcome of ['not_executed','unconfirmed']){
+    const result=await executePreview({},preview,{approval:'1',invoke:async(_cfg,name)=>name==='xutu_execute'?{jobId:'original',status:'queued'}:{status:'completed',result:{status:'failed',code:'PREVIEW_EXPIRED',outcome}}});
+    assert.equal(result.status,outcome);assert.equal(result.jobId,'original');assert.equal(result.code==='PREVIEW_EXPIRED',outcome==='not_executed');
+  }
+});
 test('浏览器使用同一仓库的独立正式发布，跨页、数字版本、回退和限流',async()=>{
   const items=[release('1.0.1'),{...release('10.0.0'),draft:true},{...release('11.0.0'),prerelease:true},{tag_name:'v5.4.0'},{...release('12.0.0'),assets:[]}];
   assert.equal(choose(items,'1.0.0').version,'1.0.1');assert.ok(newer('1.10.0','1.9.9')>0);

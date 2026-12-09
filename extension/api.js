@@ -1,4 +1,4 @@
-import {planAccess,readRelations} from './plan-relations.js';
+import {planAccess,readRelations,readProjectGraphs} from './plan-relations.js';
 import {workspaceReads} from './workspace.js';
 import {readWorkspace} from './workspace-results.js';
 import {recordReads,recordWrites,runRecord} from './records.js';
@@ -35,10 +35,12 @@ export async function canEditPlan(request, record, session) {
 // The plan editor's date picker saves the edge through the ordinary plan change API.
 function setActualCompletion(plan, review, params) {
  assert(plan.baseline && review?.status === 'approved', '请先确认固定稿并通过审核，再登记实际完成日期');
- const edge = plan.edges.find(e => e.from === params.fromNodeId && e.to === params.toNodeId);
- assert(edge, '连线不存在');
- assert(validDate(params.actualCompleteDate), '实际完成日期无效');
- edge.completedAt = params.actualCompleteDate;
+ const seen=new Set();
+ for(const row of params.updates??[params]){
+  const edge=plan.edges.find(e=>e.from===row.fromNodeId&&e.to===row.toNodeId);
+  assert(edge&&!seen.has(edge),'实际日期连线不存在或重复');seen.add(edge);
+  assert(validDate(row.actualCompleteDate),'实际完成日期无效');edge.completedAt=row.actualCompleteDate;
+ }
 
  const completed = plan.edges.filter(e => e.completedAt);
  if (!completed.length) return;
@@ -105,6 +107,7 @@ export class ApiAdapter{
   return this.request(path,method,body);
  },s,e,session);
  if(op==='records.projectTaskTypes')return {data:await readProjectTaskTypes(this.request,p.projectId,session),serverVerified:true};
+ if(op==='records.projectGraphs')return {data:await readProjectGraphs(this.request,p,session),serverVerified:true};
  if(Object.hasOwn(workspaceReads,op))return {data:await readWorkspace(this.request,op,p,session),serverVerified:true};
  if(reads[op])return {data:await this.request(reads[op]),serverVerified:true};
  if(['task.assign','task.updateStatus'].includes(op)){
@@ -211,25 +214,28 @@ export class ApiAdapter{
   assert(t.id===id&&Number.isInteger(t.version),'需要稳定计划 ID 和当前版本');
   const route=path+'/collaborators';
   const settings=await this.request(route);
-  if(!settings.canManage||!canManage)fail('PERMISSION_DENIED');
+  if(settings.canManage!==true||!canManage)fail('PERMISSION_DENIED');
   const accountFor=name=>{
    const matches=settings.accounts.filter(account=>account.name===name);
    assert(matches.length===1,'无法唯一匹配协作者');
    return matches[0].username;
   };
   assert(p.assistant!==current.planOwner,'负责人不能作为其他助理');
-  const usernames=[...new Set([...settings.members,p.assistant].map(accountFor))];
+  // The site can include the owner in the member list, but the owner is not a collaborator.
+  const withoutOwner=members=>members.filter(name=>name!==current.planOwner);
+  const expected=new Set([...withoutOwner(settings.members),p.assistant]);
+  const usernames=[...expected].map(accountFor);
   const technicalAssistant=settings.roles?.technical||'';
   const businessAssistant=settings.roles?.business||'';
   const data={planTitle:current.title,membersBefore:settings.members,add:p.assistant,technicalAssistant,businessAssistant};
-  if(e.mode==='preview')return {targetId:id,data,serverVerified:false};
+  if(e.mode==='preview')return {targetId:id,data:{...data,permission:{decision:'direct',basis:'plan.collaborators.canManage',writeAttempted:false}},serverVerified:false};
   if(settings.members.includes(p.assistant))return {targetId:id,data,serverVerified:true,noChange:true};
   await this.options.beforeSubmit?.();
   trace.submitted=true;
   await this.request(route,'POST',{usernames,technicalAssistant,businessAssistant});
   const saved=await this.request(route);
-  const expected=new Set([...settings.members,p.assistant]);
-  if(saved.members.length!==expected.size||![...expected].every(name=>saved.members.includes(name))||
+  const observed=withoutOwner(saved.members);
+  if(observed.length!==expected.size||![...expected].every(name=>observed.includes(name))||
      (saved.roles?.business||'')!==businessAssistant||(saved.roles?.technical||'')!==technicalAssistant)fail('SERVER_NOT_CONFIRMED');
   return {targetId:id,data,serverVerified:true};
  }
@@ -296,6 +302,7 @@ export class ApiAdapter{
  await this.options.onPhase?.('submitting');await this.options.beforeSubmit?.();trace.id=id;trace.submitted=true;const written=await this.request(path,'POST',body);
  if(op==='plan.archive'||op==='plan.delete'){const trash=await this.request('/api/trash');if(!trash.some(x=>x.id===id))fail('SERVER_NOT_CONFIRMED','垃圾桶回读未找到目标');return {targetId:id,serverVerified:true,...(backupId?{backupId}:{}),data:{recoverable:true}};}
  await this.options.onPhase?.('verifying');const after=await this.request('/api/plans/'+encodeURIComponent(id));if(after.revision!==written.revision)fail('SERVER_NOT_CONFIRMED','回读版本不一致');
+ if(['progress.complete','progress.update'].includes(op)&&(after.review?.status!==before.review?.status||after.forecastDate!==before.forecastDate))fail('SERVER_NOT_CONFIRMED','登记后审核状态或预测日期已变化，请核对原回执，不要重提');
  if(op==='review.submit'&&!['approved','submitted'].includes(after.review?.status))fail('SERVER_NOT_CONFIRMED','提交后未能核实官网审核状态');
  let verification;
  if(path.endsWith('/change')||path==='/api/plans'||path.endsWith('/import'))verification=verifySaved(current,after.current,{strictLayout:['node.renumber','plan.replace','plan.restoreSnapshot'].includes(op)||op==='plan.batch'&&p.changes.some(c=>c.op==='node.renumber')});

@@ -74,6 +74,8 @@ export async function executePreview(cfg,preview,{approval,allowReview=false,all
   const actual=await observeReceipt(cfg,jobId,deadline,invoke,wait);
   if(actual.status==='completed'){
     const status=writeStatus(actual.result);
+    if(status==='not_executed'&&(actual.result?.code==='PREVIEW_EXPIRED'||actual.result?.steps?.some(s=>s.code==='PREVIEW_EXPIRED')))
+      return {...base,jobId,status,result:actual.result,code:'PREVIEW_EXPIRED',next:'已确认本项未写入；只重新读取并预览这一项，不重放原批。'};
     return {...base,jobId,status,result:actual.result,...(status==='unconfirmed'?{next:'查询原 requestId 及网站现状，不要重新提交'}:{})};
   }
   return {...base,jobId,status:actual.status==='receipt_unavailable'&&ticketStatus?ticketStatus:actual.status,reason:actual.reason,next:'用本账号和原 jobId 查询回执，不要重新提交'};

@@ -6,11 +6,11 @@ cards.set('connect',async()=>{
   $('body').append(list,footer);
   const [accounts,granted]=await Promise.all([api('accounts'),api('accessIds')]);
   if(!list.isConnected)return;
-  let opened,choices;
+  let opened,choices,retry;
   const scoped=new Set(granted),badges=new Map(),outcomes=new Map();
   const copy=actionButton('复制连接配置',async()=>status(await api('copyConfig')));copy.hidden=true;
   const connect=actionButton('一键连接',async()=>{
-    const selected=choices?[...choices.querySelectorAll('input:checked')].map(box=>box.value):undefined;
+    const selected=choices?[...choices.querySelectorAll('input:checked')].map(box=>box.value):retry;
     if(choices&&!selected.length){status('请选择要连接的账号');return;}
     try{
       const result=await api('connect',selected);
@@ -26,8 +26,18 @@ cards.set('connect',async()=>{
         choices.querySelector('input')?.focus();return;
       }
       choices?.remove();choices=undefined;
-      for(const id of result.targets){scoped.add(id);outcomes.set(id,true);if(badges.has(id))badges.get(id).textContent=result.registered?'已连接':'已授权';}
-      copy.hidden=result.registered;status(result.registered?'连接完成':result.message);
+      for(const row of result.rows){
+        outcomes.set(row.id,row.connected);
+        const badge=badges.get(row.id);
+        if(badge){badge.textContent=row.connected?'工作区已连接':'未连接';badge.title=row.message||badge.textContent;}
+      }
+      retry=[...outcomes].filter(([,ok])=>!ok).map(([id])=>id);
+      const failed=retry.length,ok=outcomes.size-failed;
+      if(!failed)retry=undefined;
+      copy.hidden=result.registered||!ok;
+      connect.textContent=failed?'重试未连接账号':'一键连接';
+      const details=result.rows.filter(r=>!r.connected).map(r=>`${loginName(accounts.find(a=>a.id===r.id))}：${r.message}`).join('；');
+      status(`本次工作区已连接 ${ok} 个${failed?`，未连接 ${failed} 个。${details}`:''}${!result.registered&&ok?'；客户端未确认注册：'+result.message:''}`);
     }catch(error){copy.hidden=false;throw error;}
   },true);
   footer.append(connect,actionButton('复制提示词',async()=>status(await api('copyConnectionPrompt'))),copy);
@@ -66,7 +76,8 @@ cards.set('connect',async()=>{
       catch{if(revision===current&&!verify.disabled)statusLine.textContent='API 状态未知';}
     });
     heading.append(name,badge,settings);row.append(heading,area);list.append(row);
-    const showState=({verified})=>{if(row.isConnected&&!outcomes.has(account.id))badge.textContent=verified?(scoped.has(account.id)?'已连接':'未连接'):'未登录';};
-    if(account.identity)showState(account.identity);else void api('accountRowState',account.id).then(showState,()=>showState({}));
+    const reflect=text=>{if(row.isConnected&&!outcomes.has(account.id))badge.textContent=text;};
+    if(scoped.has(account.id))void api('workspaceVerified',account.id).then(ok=>reflect(ok?'工作区已连接':'未连接'),()=>reflect('未连接'));
+    else reflect('未连接');
   }
 });
