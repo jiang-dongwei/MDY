@@ -1,4 +1,4 @@
-import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell,nativeTheme,systemPreferences,dialog} from 'electron';
+import {app,BrowserWindow,WebContentsView,ipcMain,Menu,session,clipboard,shell,nativeTheme,nativeImage,systemPreferences,dialog} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -10,6 +10,7 @@ import {VERSION as terminalVersion} from '../../extension/core.js';
 import {assembleExport} from '../../extension/html-export.js';
 import {address,highlights} from './navigation.mjs';
 import {themeSamples,appearanceChoices,shellTheme,changeAppearance} from './themes.mjs';
+import {taskbarUpdateBadge} from './update-badge.mjs';
 import {profileIdentity} from './identity.mjs';
 import {readIdentity} from '../common.mjs';
 import {storedLogin,loginInfo,saveLogin,forgetLogin} from './accounts.mjs';
@@ -121,7 +122,9 @@ function openApiAccess(){
 function model(){return {theme:shellTheme(readAppearance()),captionHeight,toolbarHeight,openPanel:drawer?panelKey:null,id,name:identities.describe(p).name,slot:p.slot,accounts:profiles().map(a=>({id:a.id,name:identities.describe(a).name,slot:a.slot})),
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
+let updateBadge;
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
+  updateBadge?.(state.release,!hidden&&win.isVisible());
   const overlay=captionOverlay(state.theme),signature=JSON.stringify(overlay);
   if(frameTheme!==signature){
     win.setTitleBarOverlay(overlay);
@@ -191,7 +194,8 @@ async function updates(){if(checking)return checking;checking=(async()=>{
   try{release=await checkUpdates();lastCheck=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
     if(!release&&staged)release=staged;
     if(!release)staged=null;
-    else if(staged?.version!==release.version||(staged.sourceDigest||staged.digest)!==release.digest){
+    broadcast();
+    if(release&&(staged?.version!==release.version||(staged.sourceDigest||staged.digest)!==release.digest)){
       const folder=path.join(home,'downloads');
       let candidate=release,file;
       const prepare=file=>promisify(execFile)(file,['--prepare-only'],{windowsHide:true,timeout:180000,env:{...process.env,MDY_BROWSER_HOME:home}});
@@ -541,6 +545,10 @@ async function boot(){
   nativeTheme.on('updated',broadcast);
   win.setAppDetails({appId:'MDY.PlanBrowser',appIconPath:path.join(dir,'plan.ico'),appIconIndex:0,
     relaunchCommand:'"'+path.join(home,'MDYPlan.exe')+'"',relaunchDisplayName:'MDY 计划站'});
+  if(process.platform==='win32'){
+    updateBadge=taskbarUpdateBadge(win,nativeImage.createFromPath(path.join(dir,'update-badge.png')));
+    win.on('show',broadcast);win.on('hide',broadcast);
+  }
   panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   for(const wc of [win.webContents,panel.webContents])wc.on('dom-ready',()=>shellState.reset(wc));
   panel.setBackgroundColor('#00000000');panel.setBorderRadius?.(13);panel.setVisible(false);

@@ -1,0 +1,11 @@
+// Windows taskbar overlay, not an unread count. A hidden account must not
+// advertise an update until its window joins the taskbar.
+export function taskbarUpdateBadge(window,icon){
+ let applied;
+ return (available,visible)=>{
+  const next=Boolean(available&&visible&&!icon.isEmpty());
+  if(next===applied)return;
+  window.setOverlayIcon(next?icon:null,next?'MDY 有可用更新':'');
+  applied=next;
+ };
+}
