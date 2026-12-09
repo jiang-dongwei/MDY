@@ -9,6 +9,16 @@ internal static class Launcher {
         try {
             Environment.SetEnvironmentVariable("MDY_BROWSER_HOME",Paths.Root);
             var dir=Paths.VersionDir(Paths.Current("current"));
+            if(args.Length==1&&args[0]=="--refresh-launcher"){
+                using(var m=Paths.InstallerLock()){
+                    var active=Paths.Current("current");
+                    var location=System.Reflection.Assembly.GetExecutingAssembly().Location;
+                    if(!String.Equals(location,Path.Combine(Paths.VersionDir(active),"MDYPlan.exe"),StringComparison.OrdinalIgnoreCase))return 2;
+                    bool launcher=Paths.RefreshLauncher(active);
+                    bool links=ShortcutIcons.Refresh(active);
+                    return launcher&&links?0:1;
+                }
+            }
             if(mcp) {
                 var info=Paths.Command(Path.Combine(dir,"runtime","node.exe"),Path.Combine(dir,"browser","cli.mjs"),"stdio",args[1]);
                 info.RedirectStandardInput=true; info.RedirectStandardOutput=true; info.RedirectStandardError=true;
@@ -46,6 +56,6 @@ internal static class Launcher {
                 }
             }
             Process.Start(Paths.Command(Path.Combine(dir,"runtime","node.exe"),Path.Combine(dir,"browser","cli.mjs"),"launch"));return 0;
-        }catch(Exception e){if(mcp)Console.Error.WriteLine(e.Message);else MessageBox.Show(e.Message,"MDY 计划站");return 1;}
+        }catch(Exception e){if(mcp||Array.IndexOf(args,"--refresh-launcher")>=0)Console.Error.WriteLine(e.Message);else MessageBox.Show(e.Message,"MDY 计划站");return 1;}
     }
 }

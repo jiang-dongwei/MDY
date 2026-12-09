@@ -53,8 +53,8 @@ def build(args):
         with assembly.open('a',encoding='utf-8') as cs:
             cs.write('internal static class RuntimeBase { public const string Engine="'+rev+'"; public const string Node="'+sha256(runtime/'node.exe')+'"; }')
         if sha256(runtime/'node.exe')!=CONFIG['nodeSha256']: raise ValueError('Node runtime checksum mismatch')
-        compile_program('MDYPlan.exe',['Launcher.cs'],work,assembly)
-        compile_program('CodexBridge.exe',['Launcher.cs'],work,assembly,console=True)
+        compile_program('MDYPlan.exe',['Launcher.cs','ShortcutIcons.cs'],work,assembly)
+        compile_program('CodexBridge.exe',['Launcher.cs','ShortcutIcons.cs'],work,assembly,console=True)
         compile_program('MDYProtect.exe',['Protect.cs'],work,assembly,console=True)
         payload=work/'payload.zip'
         with zipfile.ZipFile(payload,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=3) as z:

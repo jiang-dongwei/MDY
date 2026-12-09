@@ -448,6 +448,53 @@ def seed_shortcuts(known, env, directory):
     return {str(p): digest(p) for p in paths}
 
 
+def shell_link_fixture(known, env, directory, baseline, target, verify=False):
+    powershell = SYSTEM / "WindowsPowerShell/v1.0/powershell.exe"
+    pinned = Path(known["ApplicationData"]) / "Microsoft/Internet Explorer/Quick Launch/User Pinned"
+    require(pinned.is_relative_to(directory), "Shell links must stay in the disposable roaming profile")
+    if not verify:
+        for folder in ("TaskBar", "ImplicitAppShortcuts/3140d020380da1d", "ImplicitAppShortcuts/not-a-shell-id"):
+            (pinned / folder).mkdir(parents=True)
+    paths = {
+        "implicit": "ImplicitAppShortcuts/3140d020380da1d/MDY.lnk",
+        "taskbar": "TaskBar/MDY.lnk",
+        "custom": "TaskBar/MDY custom.lnk",
+        "unrelated": "TaskBar/Other.lnk",
+        "customIndex": "TaskBar/MDY custom index.lnk",
+        "unmanagedDir": "ImplicitAppShortcuts/not-a-shell-id/MDY.lnk",
+    }
+    links = {name: pinned / rel for name, rel in paths.items()}
+    links.update(desktopCustom=Path(known["DesktopDirectory"]) / "MDY 计划站.lnk",
+                 startMenu=Path(known["Programs"]) / "MDY 计划站.lnk")
+    root = Path(env["MDY_BROWSER_HOME"])
+    launcher = root / "MDYPlan.exe"
+    old_icon = root / "versions" / baseline / "browser/desktop/plan.ico"
+    new_icon = root / "versions" / target / "browser/desktop/plan.ico"
+    code = ["$ErrorActionPreference='Stop'; $w=New-Object -ComObject WScript.Shell"]
+    ps = lambda value: "'" + str(value).replace("'", "''") + "'"
+    for name, file in links.items():
+        exe = root / "CodexBridge.exe" if name == "unrelated" else launcher
+        ico = root / "CodexBridge.exe" if name in ("custom", "desktopCustom") else new_icon if verify and name in ("implicit", "taskbar", "startMenu") else old_icon
+        icon = f"{ico},{1 if name == 'customIndex' else 0}"
+        code.append(f"$l=$w.CreateShortcut({ps(file)})")
+        if not verify:
+            code.append(f"$l.TargetPath={ps(exe)}; $l.IconLocation={ps(icon)}; $l.WorkingDirectory={ps(root)}; "
+                        "$l.Arguments='--fixture'; $l.Description='Stay intact'; $l.WindowStyle=7; $l.Hotkey='CTRL+ALT+M'; $l.Save()")
+        else:
+            code.append(f"if(($l.TargetPath -ine {ps(exe)}) -or (($l.IconLocation -ireplace ',\\s*', ',') -ine {ps(icon)}) "
+                        f"-or ($l.WorkingDirectory -ine {ps(root)}) -or ($l.Arguments -cne '--fixture') "
+                        f"-or ($l.Description -cne 'Stay intact') -or ($l.WindowStyle -ne 7) "
+                        f"-or ($l.Hotkey -inotmatch '^(Alt\\+Ctrl|Ctrl\\+Alt)\\+M$')){{throw 'Unexpected {name} shortcut metadata'}}")
+    result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", ";\n".join(code)], env=env,
+                            cwd=directory, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+    if verify and result.returncode != 0:
+        return None  # Native helper may still be working or retrying; caller polls.
+    require(result.returncode == 0, f"Shell link fixture failed: {result.stderr.decode(errors='replace')}")
+    require({p.relative_to(pinned).as_posix() for p in pinned.rglob('*') if p.is_file()} == set(paths.values()),
+            "Unexpected file added/removed in shell shortcut store")
+    return {name: digest(file) for name, file in links.items()}
+
+
 def observe_window(snapshot, expected_visible):
     require(snapshot["visible"] == expected_visible, "Unexpected Electron window visibility")
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -504,14 +551,14 @@ def close_installer_dialog(exe):
     return matched
 
 
-def lock_shortcut(file):
+def lock_file(file, share=0):
     api = ctypes.WinDLL("kernel32", use_last_error=True)
     api.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
                                 wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     api.CreateFileW.restype = wintypes.HANDLE
     api.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = api.CreateFileW(str(file), 0x80000000, 0, None, 3, 0x80, None)
-    require(handle != ctypes.c_void_p(-1).value, f"Could not exclusively lock test shortcut ({ctypes.get_last_error()})")
+    handle = api.CreateFileW(str(file), 0x80000000, share, None, 3, 0x80, None)
+    require(handle != ctypes.c_void_p(-1).value, f"Could not lock test file ({ctypes.get_last_error()})")
     return lambda: api.CloseHandle(handle)
 
 
@@ -606,6 +653,7 @@ def smoke(args, directory, report):
         shutil.copyfile(old_dir / name, home / name)
     (home / "current").write_text(baseline, encoding="ascii")
     shortcut_hashes = seed_shortcuts(known, env, directory)
+    shell_links = shell_link_fixture(known, env, directory, baseline, target) if args.shell_link_migration else None
     fixed_before = {name: digest(home / name) for name in ("MDYPlan.exe", "CodexBridge.exe")}
     pref_path = home / "personal-preferences.json"
     auth_file = home / "preferences" / settings["repository"] / "auth.json"
@@ -644,6 +692,7 @@ def smoke(args, directory, report):
     old_processes = {}
     mcp = None
     release_shortcut = None
+    release_launcher = None
     f = Fixture(settings, target, settings["repository"], full, full_hash, component, args.manifest_only)
     try:
         with f:
@@ -732,8 +781,11 @@ def smoke(args, directory, report):
                 cached.rename(cached.with_suffix(".removed-fixture"))
             elif args.failure == "locked-shortcut":
                 link = next(Path(x) for x in shortcut_hashes if Path(x).parent == Path(known["DesktopDirectory"]))
-                release_shortcut = lock_shortcut(link)
+                release_shortcut = lock_file(link)
                 report["faultInjection"] = {"exclusiveShortcutLock": str(link)}
+            elif args.failure == "locked-launcher":
+                release_launcher = lock_file(home / "MDYPlan.exe", share=1)  # Readers allowed, replacement blocked.
+                report["faultInjection"] = {"launcherShareReadOnly": True}
             app_request(home, foreground, old_pid, "restartButton", wait=False, label=CLICK_TEXT, click=True)
             click_file = home / "qa-restart" / foreground / "click.json"
             click = until("Renderer did not invoke restart button", lambda: read(click_file), 12)
@@ -775,6 +827,18 @@ def smoke(args, directory, report):
                 return
             until("Normal updater did not activate the target", lambda: pointer("current") == target, 50)
             require(pointer("previous") == baseline, "Normal updater did not retain previous pointer")
+            if release_launcher:
+                until("New browser did not start while stable launcher was locked",
+                      lambda: expected_process(foreground, target, old_pid), args.restart_timeout)
+                require(digest(home / "MDYPlan.exe") == fixed_before["MDYPlan.exe"],
+                        "Stable launcher changed before releasing the lock")
+                require(start(new_dir / "MDYPlan.exe", "--refresh-launcher").wait(timeout=20) == 1,
+                        "Versioned helper did not report a transient replacement failure")
+                release_launcher()
+                release_launcher = None
+                until("Running browser did not retry the launcher repair", lambda:
+                      digest(home / "MDYPlan.exe") == digest(new_dir / "MDYPlan.exe"), 12)
+                checkpoint("Browser started with old locked launcher, then repaired it without another restart")
             if args.expect_shortcut_block:
                 dismissed = until("Expected native installer dialog did not appear",
                                   lambda: close_installer_dialog(cached), 15)
@@ -838,7 +902,18 @@ def smoke(args, directory, report):
                     "Workspace grants or profile identity changed")
             if not args.local_preferences:
                 require(pref_path.read_bytes() == pref_before, "Preference changed")
-            require({name: digest(home / name) for name in fixed_before} == fixed_before, "Fixed launcher or MCP shim overwritten")
+            require(digest(home / 'CodexBridge.exe')==fixed_before['CodexBridge.exe'], 'Fixed MCP shim overwritten')
+            if tuple(map(int,target.split('.'))) >= (0,9,35):
+                require(digest(home / 'MDYPlan.exe')==digest(new_dir / 'MDYPlan.exe'), 'Stable launcher icon not refreshed')
+            else:
+                require(digest(home / 'MDYPlan.exe')==fixed_before['MDYPlan.exe'], 'Fixed launcher overwritten')
+            if shell_links:
+                repaired = until("Shell link migration did not finish after foreground restart", lambda:
+                                 shell_link_fixture(known, env, directory, baseline, target, verify=True), 14)
+                require({k for k in shell_links if shell_links[k] != repaired[k]} == {"implicit", "taskbar", "startMenu"},
+                        "Migration touched custom/unrelated links or did not repair all owned legacy links")
+                checkpoint("Three owned Shell links migrated; custom Desktop link and all exclusions preserved byte-for-byte",
+                           shellLinks={"before": shell_links, "after": repaired})
             checkpoint("Post-update verification finished", newWindows=new_state, newNativeWindows=native_new, newMcp=new_mcp,
                        mcpNotifications=mcp.notifications, restartFailures=failures)
             if args.local_preferences:
@@ -896,6 +971,8 @@ def smoke(args, directory, report):
     finally:
         if release_shortcut:
             release_shortcut()
+        if release_launcher:
+            release_launcher()
         report["fixtureRequests"] = f.requests
         report["pointerFiles"] = {p.name: p.read_text(encoding="utf-8") for p in
                                   (home / "current", home / "previous", home / "restart-accounts.json") if p.is_file()}
@@ -927,11 +1004,12 @@ def main():
     parser.add_argument("--local-preferences", action="store_true", help="Require upgrade from an old queued Issue to local-only preferences")
     parser.add_argument("--observe-sync-seconds", type=float, default=0, help="Observe a post-upgrade sync timer interval")
     parser.add_argument("--rollback", action="store_true", help="After local-preference smoke, test the isolated fixed-launcher rollback")
-    parser.add_argument("--failure", choices=("none", "missing-download", "target-boot", "locked-shortcut"), default="none",
+    parser.add_argument("--failure", choices=("none", "missing-download", "target-boot", "locked-shortcut", "locked-launcher"), default="none",
                         help="Inject one fault only inside the disposable installation")
     parser.add_argument("--expect-shortcut-block", action="store_true",
                         help="For legacy reproduction: require the native dialog and no relaunch after activating target")
     parser.add_argument("--restart-timeout", type=float, default=25)
+    parser.add_argument("--shell-link-migration", action="store_true", help="Verify migration only against seeded disposable Shell links")
     args = parser.parse_args()
     if args.expect_shortcut_block and args.failure != "locked-shortcut":
         parser.error("--expect-shortcut-block requires --failure locked-shortcut")

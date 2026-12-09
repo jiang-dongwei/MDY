@@ -123,8 +123,9 @@ function model(){return {theme:shellTheme(readAppearance()),captionHeight,toolba
   active,tabs:[...views].map(([id,v])=>({id,title:v.webContents.getTitle()||'新标签页',url:v.webContents.getURL(),back:v.webContents.navigationHistory.canGoBack(),forward:v.webContents.navigationHistory.canGoForward()})),
   version:settings.version,previous:fs.existsSync(path.join(home,'previous'))?fs.readFileSync(path.join(home,'previous'),'utf8').trim():null,release:release?{version:release.version,notes:release.notes}:null,ready:staged?.version,checkError,lastCheck,checking:!!checking,drawer,terminal:terminalVersion};}
 let updateBadge;
+function syncBadge(refresh=false){if(win&&!win.isDestroyed())updateBadge?.(release,!hidden&&win.isVisible(),refresh);}
 function broadcast(){if(!win||win.isDestroyed())return;const state=model();
-  updateBadge?.(state.release,!hidden&&win.isVisible());
+  syncBadge();
   const overlay=captionOverlay(state.theme),signature=JSON.stringify(overlay);
   if(frameTheme!==signature){
     win.setTitleBarOverlay(overlay);
@@ -547,7 +548,21 @@ async function boot(){
     relaunchCommand:'"'+path.join(home,'MDYPlan.exe')+'"',relaunchDisplayName:'MDY 计划站'});
   if(process.platform==='win32'){
     updateBadge=taskbarUpdateBadge(win,nativeImage.createFromPath(path.join(dir,'update-badge.png')));
-    win.on('show',broadcast);win.on('hide',broadcast);
+    const refreshTaskbar=()=>{
+      syncBadge(true);
+      for(const delay of [200,1000])setTimeout(()=>syncBadge(true),delay).unref();
+    };
+    win.on('show',refreshTaskbar);win.on('restore',refreshTaskbar);win.on('focus',refreshTaskbar);
+    win.on('hide',()=>syncBadge());
+    if(!hidden){
+      const refreshLauncher=(attempt=0)=>{
+        if(win.isDestroyed())return;
+        execFile(path.join(root,'MDYPlan.exe'),['--refresh-launcher'],{windowsHide:true,timeout:15000},error=>{
+          if(error?.code===1&&attempt<2)setTimeout(()=>refreshLauncher(attempt+1),[1000,4000][attempt]).unref();
+        });
+      };
+      refreshLauncher();
+    }
   }
   panel=new WebContentsView({webPreferences:{preload:path.join(dir,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   for(const wc of [win.webContents,panel.webContents])wc.on('dom-ready',()=>shellState.reset(wc));

@@ -7,6 +7,28 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 internal static class Paths {
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern void SHChangeNotify(int eventId,uint flags,string item,IntPtr unused);
+    internal static void NotifyUpdated(string path) { SHChangeNotify(0x00002000,5,path,IntPtr.Zero); } // SHCNE_UPDATEITEM / SHCNF_PATHW
+    // Caller holds InstallerLock. Never replace the MCP shim or change a pin.
+    internal static bool RefreshLauncher(string version) {
+        var name="MDYPlan.exe";
+        var target=Path.Combine(Root,name);
+        var source=Path.Combine(VersionDir(version),name);
+        var temp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            var installed=System.Reflection.AssemblyName.GetAssemblyName(target).Version;
+            var candidate=System.Reflection.AssemblyName.GetAssemblyName(source).Version;
+            if(installed>=candidate)return true;
+            File.Copy(source,temp);
+            File.Replace(temp,target,null);
+            NotifyUpdated(target);
+            return true;
+        }catch(IOException){return false;}
+         catch(UnauthorizedAccessException){return false;}
+         catch(BadImageFormatException){return false;}
+        finally{try{File.Delete(temp);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
     internal static string Root { get {
         var local=AppDomain.CurrentDomain.BaseDirectory;
         var configured=Environment.GetEnvironmentVariable("MDY_BROWSER_HOME");
