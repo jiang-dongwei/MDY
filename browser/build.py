@@ -69,6 +69,7 @@ def build(args):
             for name in ['cli.mjs','client-setup.mjs','common.mjs','bridge.mjs','gateway.mjs','updates.mjs','README.md','Chromium-LICENSE']:
                 z.write(HERE/name,'browser/'+name)
             for f in sorted((HERE/'modules').glob('*.mjs')): z.write(f,'browser/modules/'+f.name)
+            z.write(HERE/'modules/rules-defaults.json','browser/modules/rules-defaults.json')
             for f in (HERE/'desktop').iterdir():
                 if f.is_file(): z.write(f,'browser/desktop/'+f.name)
             for f in sorted((HERE/'desktop/guide').iterdir()):

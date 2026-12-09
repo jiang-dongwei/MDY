@@ -24,8 +24,8 @@ import {shellStatePublisher} from './shell-state.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
-import {connectionPrompt} from '../modules/connection-prompt.mjs';
-import {readRules,saveRules} from '../modules/rules.mjs';
+import {connectionPrompt,guidePrompt} from '../modules/connection-prompt.mjs';
+import {readRules,saveRules,ruleLabels} from '../modules/rules.mjs';
 import {connectAccounts,connectionPlan} from './connect-account.mjs';
 import {readPreferences,savePreferences} from '../modules/preferences.mjs';
 import {projectTemplateDOM,templateReader} from './template-plan.mjs';
@@ -133,8 +133,8 @@ function broadcast(){if(!win||win.isDestroyed())return;const state=model();
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
   const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
-  const bottomOffset={settings:58,rules:108,updates:158,guide:208}[panelKey];
-  const y=bottomOffset?h-height-bottomOffset:contentTop+(panelKey==='accounts'?63:panelKey==='preferences'?115:9);
+  const bottomOffset={settings:58,updates:108,guide:158}[panelKey];
+  const y=bottomOffset?h-height-bottomOffset:contentTop+(panelKey==='accounts'?63:panelKey==='rules'||panelKey==='preferences'?115:9);
   panel.setBounds({x:w-52-width-5,y:Math.max(contentTop+3,Math.min(h-height-6,y)),width,height});
 }
 function openPanel(key,display=true){
@@ -336,10 +336,10 @@ async function actions(op,value){
       if(a.id!==id){hidePanel();spawnAccount(a.id);}return;
     }
     case 'guidePhrases':return guidePhrases;
-    case 'guideTopics':return guideTopics;
+    case 'guideTopics':return guideTopics.map(([heading,items])=>[heading,items.map(([key,title])=>[key,title,guidePrompt(key)])]);
     case 'copyGuidePhrase':
       if(!Object.hasOwn(guidePhrases,value))throw Error('未知话术');
-      clipboard.writeText(['connect','setup','follow'].includes(value)?connectionPrompt(guidePhrases[value]):guidePhrases[value]);return;
+      clipboard.writeText(guidePrompt(value));return;
     case 'github':{
       hidePanel();
       const url='https://github.com/'+settings.repository;
@@ -396,7 +396,7 @@ async function actions(op,value){
     }
     case 'copyConfig':clipboard.writeText(JSON.stringify(clientConfig(),null,2));return '连接配置已复制';
     case 'copyConnectionPrompt':clipboard.writeText(connectionPrompt());return '连接提示词已复制';
-    case 'rulesRead':return readRules();
+    case 'rulesRead':return {...readRules(),labels:ruleLabels};
     case 'rulesSave':return saveRules(value);
     case 'accessIds':return connectionIds();
     case 'officialApiInfo':{
