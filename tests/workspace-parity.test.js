@@ -205,6 +205,6 @@ test('default desktop workflow discovers workspace queries and has no upload-rep
   const text=workflow('workspace').join('\n');
   for(const op of ['records.projectSubmissionPage','records.projectCodex','records.boardPage','records.commissionSummary'])assert(text.includes(op));
   const instructionText=[JSON.stringify(workflow()),JSON.stringify(workflow('workspace')),
-    ...['../browser/modules/service.mjs','../browser/desktop/guide-phrases.mjs','../extension/mcp-policy.js','../docs/AI_QUICK_START.md'].map(path=>readFileSync(new URL(path,import.meta.url),'utf8'))].join('\n');
+    ...['../browser/modules/service.mjs','../browser/modules/connection-prompt.mjs','../extension/mcp-policy.js','../docs/AI_QUICK_START.md'].map(path=>readFileSync(new URL(path,import.meta.url),'utf8'))].join('\n');
   assert.doesNotMatch(instructionText,/(?:上传|提交|发送).{0,8}(?:回报|汇报|复盘)|(?:upload|submit)\s+(?:an?\s+|the\s+)?(?:report|retrospective)/iu);
 });

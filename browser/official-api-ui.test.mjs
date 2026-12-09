@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
-import {guideTopics,guidePhrases} from './desktop/guide-phrases.mjs';
 import {connectAccounts,connectionPlan} from './desktop/connect-account.mjs';
 
 const source=name=>fs.readFileSync(new URL('./desktop/'+name,import.meta.url),'utf8');
@@ -15,7 +14,7 @@ function fixture(t,handler){
   window.desk={onPanel:fn=>{callbacks.panel=fn;},onHidden:fn=>{(callbacks.hidden??=[]).push(fn);},onAddress(){},onState(){},async action(op,value){
     calls.push([op,value]);return op==='state'?{id:'a'}:handler(op,value);
   }};
-  window.eval(['ui-kit.js','ui-accounts.js','ui-connection.js','ui-guide.js','rail.js'].map(source).join('\n')+'\nfunction locationFocus(){} function draw(model){state=model;}');
+  window.eval(['ui-kit.js','ui-accounts.js','ui-connection.js','ui-preferences.js','rail.js'].map(source).join('\n')+'\nfunction locationFocus(){} function draw(model){state=model;}');
   return {doc:window.document,calls,callbacks};
 }
 test('connection uses inline account settings, preserves masked drafts, and has just one footer action',async t=>{
@@ -85,17 +84,22 @@ test('account rows enter and logout by profile; login still automatically rememb
   assert.deepEqual({...calls.find(([op])=>op==='signIn')[1]},{account:'sample',password:'fake-password',remember:true});
 });
 
-test('guide is text only, copies every exact example and keeps section state',async t=>{
-  const {doc,calls,callbacks}=fixture(t,op=>op==='guideTopics'?guideTopics:undefined);
-  await sleep(0);callbacks.panel('guide');await sleep(0);
-  assert.equal(doc.querySelectorAll('#body img').length,0);
-  const topics=[...doc.querySelectorAll('.guide-topic')];assert.equal(topics.length,4);
-  topics.at(-1).open=true;
-  for(const button of doc.querySelectorAll('[data-phrase]')){
-    assert.equal(button.closest('.guide-phrase').querySelector('p').textContent,guidePhrases[button.dataset.phrase]);
-    button.click();await sleep(0);assert.deepEqual(calls.at(-1),['copyGuidePhrase',button.dataset.phrase]);
-  }
-  callbacks.panel('guide');await sleep(0);assert.equal([...doc.querySelectorAll('.guide-topic')].at(-1).open,true);
+test('rail puts accounts before connection and Rules tabs keep separate drafts and saves',async t=>{
+  const {doc,calls,callbacks}=fixture(t,(op,value)=>({prefsRead:{text:'personal',revision:4,templatePlanURL:'https://example.test/'},rulesRead:{labels:{schedule:'排期',identity:'身份'},sections:{schedule:'global',identity:'identity'},revision:7},prefsSave:{revision:5},rulesSave:{revision:8}})[op]);
+  assert.deepEqual([...doc.querySelectorAll('#rail button')].map(b=>b.dataset.op),['accounts','connect','rules','copyDom','updates','settings','github']);
+  assert.equal(doc.querySelector('[data-op=rules] span').textContent,'\ue8f1');
+  callbacks.panel('rules');await sleep(0);
+  const tab=n=>[...doc.querySelectorAll('.rules-tabs button')][n], field=()=>doc.querySelector('textarea');
+  const edit=(f,text)=>{f.value=text;f.dispatchEvent(new doc.defaultView.Event('input'));};
+  assert.equal(field().value,'personal');assert.equal(doc.querySelectorAll('#body .primary').length,1);
+  edit(field(),'personal draft');tab(1).click();await sleep(0);edit(field(),'global draft');
+  const select=doc.querySelector('select');select.value='identity';select.dispatchEvent(new doc.defaultView.Event('change'));await sleep(0);
+  assert.equal(field().value,'identity');tab(0).click();await sleep(0);assert.equal(field().value,'personal draft');
+  doc.querySelector('#body .primary').click();await sleep(0);
+  assert.equal(calls.find(([op])=>op==='prefsSave')[1].text,'personal draft');
+  tab(1).click();await sleep(0);const selector=doc.querySelector('select');selector.value='schedule';selector.dispatchEvent(new doc.defaultView.Event('change'));await sleep(0);
+  assert.equal(field().value,'global draft');doc.querySelector('#body .primary').click();await sleep(0);
+  assert.equal(calls.find(([op])=>op==='rulesSave')[1].section,'schedule');
 });
 
 test('connection plan never silently adds all named accounts',()=>{

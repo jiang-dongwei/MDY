@@ -7,7 +7,6 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createRelay} from '../../mcp/relay.mjs';
 import {VERSION as terminalVersion} from '../../extension/core.js';
-import {guidePhrases,guideTopics} from './guide-phrases.mjs';
 import {assembleExport} from '../../extension/html-export.js';
 import {address,highlights} from './navigation.mjs';
 import {themeSamples,appearanceChoices,shellTheme,changeAppearance} from './themes.mjs';
@@ -24,13 +23,13 @@ import {shellStatePublisher} from './shell-state.mjs';
 import {here,home,settings,profile,profiles,createProfile,save,read,call,receipt} from '../common.mjs';
 import {checkUpdates,download,preparedFile} from '../updates.mjs';
 import {clientConfig} from '../client-setup.mjs';
-import {connectionPrompt,guidePrompt} from '../modules/connection-prompt.mjs';
+import {connectionPrompt} from '../modules/connection-prompt.mjs';
 import {readRules,saveRules,ruleLabels} from '../modules/rules.mjs';
 import {connectAccounts,connectionPlan} from './connect-account.mjs';
 import {readPreferences,savePreferences} from '../modules/preferences.mjs';
 import {projectTemplateDOM,templateReader} from './template-plan.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
-const guideAddress='mdy://guide/';
+const retiredGuideURL=url=>/^mdy:\/\/guide\/?$/.test(url);
 const newTabPage='https://www.google.com/';
 const origin='https://plan.fpgabbs.cn',start=origin+'/workspace.html#projectTodos';
 const id=process.argv.find(a=>/^[0-9a-f]{12}$/.test(a));
@@ -100,7 +99,7 @@ function captionOverlay(theme){
   return {height:captionHeight,color:theme.tint,symbolColor:theme.accent};
 }
 const views=new Map(), timers=[], recentTabs=new Set();
-const panels=new Set(['connect','accounts','login','preferences','guide','updates','rules','settings','downloads','error']);
+const panels=new Set(['connect','accounts','login','preferences','updates','rules','settings','downloads','error']);
 const localPage=pathToFileURL(path.join(dir,'rail.html')).href;
 function siteURL(url){try{const u=new URL(url);return u.origin===origin&&!u.username&&!u.password;}catch{return false;}}
 function openApiAccess(){
@@ -133,8 +132,8 @@ function broadcast(){if(!win||win.isDestroyed())return;const state=model();
 function positionPanel(){
   if(!panel||!win||win.isDestroyed())return;
   const [w,h]=win.getContentSize(),height=Math.min(panelHeight,h-contentTop-16),width=Math.min(292,w-68);
-  const bottomOffset={settings:58,updates:108,guide:158}[panelKey];
-  const y=bottomOffset?h-height-bottomOffset:contentTop+(panelKey==='accounts'?63:panelKey==='rules'||panelKey==='preferences'?115:9);
+  const bottomOffset={settings:58,updates:108}[panelKey];
+  const y=bottomOffset?h-height-bottomOffset:contentTop+(panelKey==='connect'?63:panelKey==='rules'||panelKey==='preferences'?115:9);
   panel.setBounds({x:w-52-width-5,y:Math.max(contentTop+3,Math.min(h-height-6,y)),width,height});
 }
 function openPanel(key,display=true){
@@ -335,11 +334,6 @@ async function actions(op,value){
       const a=profile(value);if(!identities.describe(a).account)throw Error('此账号尚未核验');
       if(a.id!==id){hidePanel();spawnAccount(a.id);}return;
     }
-    case 'guidePhrases':return guidePhrases;
-    case 'guideTopics':return guideTopics.map(([heading,items])=>[heading,items.map(([key,title])=>[key,title,guidePrompt(key)])]);
-    case 'copyGuidePhrase':
-      if(!Object.hasOwn(guidePhrases,value))throw Error('未知话术');
-      clipboard.writeText(guidePrompt(value));return;
     case 'github':{
       hidePanel();
       const url='https://github.com/'+settings.repository;
@@ -470,7 +464,7 @@ async function actions(op,value){
     }
     case 'tab':select(Number(value));return;
     case 'newTab':create(newTabPage);return;
-    case 'navigate':{if(value===guideAddress||value==='mdy://guide'){openPanel('guide');return;}const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
+    case 'navigate':{const url=address(value);views.get(current()).webContents.loadURL(url).catch(()=>{});return;}
     case 'refresh':views.get(current()).webContents.reload();return;
     case 'back':case 'forward':{const h=views.get(current()).webContents.navigationHistory;if(op==='back'&&h.canGoBack())h.goBack();if(op==='forward'&&h.canGoForward())h.goForward();return;}
     case 'closeTab':{const tab=Number(value)||active,v=views.get(tab);if(!v)return;
@@ -631,12 +625,10 @@ async function boot(){
   });
   await Promise.all([win.loadFile(path.join(dir,'rail.html')),panel.webContents.loadFile(path.join(dir,'rail.html'),{query:{panel:'1'}})]);
   const tabsFile=path.join(p.dir,'restart-tabs.json');
-  let restoreGuide=false;
   const hadTabs=fs.existsSync(tabsFile);
   if(hadTabs){
     const restored=read(tabsFile);
-    const ids=restored.urls.map(url=>url===guideAddress?null:create(url));
-    restoreGuide=restored.urls[restored.index]===guideAddress;
+    const ids=restored.urls.map(url=>retiredGuideURL(url)?null:create(url));
     select(ids[restored.index]||ids.find(Boolean)||create(start));
   }else create(start);
   let failedSwitch='';
@@ -651,7 +643,7 @@ async function boot(){
     win.show();
     if(showProfileIntent(process.argv)){}
     else if(process.argv.includes('--login-panel')||!identities.describe(p).account&&!hadTabs)openPanel('login');
-    else if(failedSwitch)openPanel('accounts');else if(restoreGuide)openPanel('guide');
+    else if(failedSwitch)openPanel('accounts');
     void inspectSession();
   }
   if(process.argv.includes('--launch-group'))restoreAccounts(process.argv);

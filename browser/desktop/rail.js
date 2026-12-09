@@ -6,7 +6,7 @@ async function show(key,preserve=false){
   $('drawer').hidden=false;
   if(!preserve)status('');
   $('body').replaceChildren();
-  $('title').textContent=({guide:'教程',connect:'连接',accounts:'账号',login:'登录计划站',preferences:'偏好',updates:'更新',rules:'规则',settings:'设置',error:'提示'})[key];
+  $('title').textContent=({connect:'连接',accounts:'账号',login:'登录计划站',preferences:'偏好',updates:'更新',rules:'规则',settings:'设置',error:'提示'})[key];
   await cards.get(key)?.();
 }
 let copyStatusTimer;

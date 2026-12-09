@@ -135,9 +135,6 @@ output:empty, .session-result:empty { display: none; }
 #copyStatus { margin: 0 0 0 8px; color: var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 
-.guide-topics { display: grid; grid-template-columns: repeat(4,1fr); gap: 3px; position: sticky; top: 0; background: var(--surface); }
-.guide-topics button { padding: 5px 2px; text-align: center; }
-.guide-topics [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .connection-account { display:grid; gap:5px; padding:5px 0; border-bottom:1px solid var(--line); }
 #drawer.connect-drawer:not([hidden]) { display:flex; flex-direction:column; overflow:hidden; }
 .connect-drawer header, .connect-drawer output { flex:none; }
@@ -151,14 +148,9 @@ output:empty, .session-result:empty { display: none; }
 .connection-footer button { text-align:center; }
 .connection-choices { min-width:0; margin:0 0 5px; border:1px solid var(--line); border-radius:9px; }
 .connection-choices label { display:flex; align-items:center; gap:7px; padding:4px 0; }
-.guide-topic > summary { cursor:pointer; color:var(--accent); padding:4px 0; }
 #drawer main select { width:100%; color:var(--text); background:var(--field); border:1px solid var(--line); border-radius:6px; padding:5px; }
-.guide-topic .guide-phrase { margin:5px 0; }
-.guide-phrase { padding: 8px 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); }
-.guide-phrase div { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-.guide-phrase strong { font-size: 12px; }
-.guide-phrase p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.guide-phrase button { padding: 3px 8px; color: var(--accent); background: var(--surface); }
+.rules-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+.rules-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--tint); font-weight:600; }
 
 .download-list { min-width: 0; display: grid; gap: 6px; }
 .download-row { min-width: 0; display: grid; gap: 4px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
@@ -171,7 +163,7 @@ output:empty, .session-result:empty { display: none; }
   #chrome { background: Canvas; }
   #drawer, #address, main input:not([type=checkbox]), textarea { border-color: CanvasText; }
   .tab.active, #rail [aria-expanded=true], #downloadsKey[aria-expanded=true],
-  :is(.mode-switch,.theme-grid,.guide-topics) button[aria-pressed=true] { outline: 1px solid Highlight; outline-offset: -1px; }
+  :is(.mode-switch,.theme-grid,.rules-tabs) button[aria-pressed=true] { outline: 1px solid Highlight; outline-offset: -1px; }
   .theme-grid button[aria-pressed=true] { text-decoration: underline; }
   .theme-swatch, .has-update::after, #downloadsKey.download-active::after { forced-color-adjust: none; }
   .has-update::after, #downloadsKey.download-active::after { background: Highlight; }

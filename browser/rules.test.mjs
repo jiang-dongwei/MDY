@@ -4,9 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {ruleStore,defaultRules} from './modules/rules.mjs';
-import {connectionPrompt,guidePrompt} from './modules/connection-prompt.mjs';
+import {connectionPrompt} from './modules/connection-prompt.mjs';
 import {clientConfig,serverName} from './client-setup.mjs';
-import {guidePhrases} from './desktop/guide-phrases.mjs';
 
 test('shared rules persist, replace seeded defaults, reject stale saves and preserve preferences',t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mdy-rules-fixture-'));
@@ -30,12 +29,6 @@ test('copy prompt embeds real stdio configuration and discovery without raw cred
  assert.ok(prompt.includes(`[mcp_servers.${serverName}]\ncommand = ${JSON.stringify(entry.command)}\nargs = ${JSON.stringify(entry.args)}`));
  for(const text of ['stdio','tools/list','mdy_workflow','mdy_receipt','mdy_acting_account','https://plan.fpgabbs.cn/api/openapi.json'])assert.ok(prompt.includes(text),text);
  assert.doesNotMatch(prompt,/"token"|"accountId"|"password"/);
- for(const id of Object.keys(guidePhrases)){
-  const copied=guidePrompt(id);
-  assert.ok(copied.length>120,id);assert.ok(copied.includes('mdy_preferences'),id);
-  assert.doesNotMatch(copied,/config\.toml|CodexBridge\.exe|mcp_servers|--mcp/,id);
- }
- assert.match(guidePrompt('submit'),/plan.get.*review.submit.*确认.*待审/);
 });
 
 test('migration preserves 0.9.28 custom text verbatim and does not restore superseded schedule defaults',t=>{
