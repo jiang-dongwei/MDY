@@ -907,6 +907,7 @@ def smoke(args, directory, report):
                     ops = tools['mdy_records']['inputSchema']['properties']['op']['enum']
                     require({'records.engineeringResults','records.associateEngineeringResult','records.completeWithEngineering',
                              'records.taskSchedule','records.projectStageStatus'}.issubset(ops), 'New MCP lacks candidate records operations')
+                    require('plan.scopedUpdate' in tools['mdy_plan']['inputSchema']['properties']['op']['enum'], 'Updated MCP lacks scoped plan workflow')
                     result = mcp.call('tools/call', {'name':'mdy_workflow','arguments':{'topic':'engineering'}})
                     guide = json.loads(result['content'][0]['text'])
                     require(any('records.completeWithEngineering' in row for row in guide), 'Persistent MCP could not load engineering guide')

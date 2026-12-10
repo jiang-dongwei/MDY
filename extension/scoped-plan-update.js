@@ -147,7 +147,7 @@ export async function scopedPlanUpdate(step,env,{identity,autoReview,history,req
     fail('SERVER_NOT_CONFIRMED','原步骤回执与计划回读不一致');
    if(restoringNow&&!equivalent(actual.current,afterNote)||submittingNow&&!equivalent(contentWithoutBaseline(actual.current),contentWithoutBaseline(base.current))||
       !restoringNow&&!submittingNow&&!equivalent(actual.current,{...base.current,edges:progressImpact})||
-      actual.projectGroupId!==base.projectGroupId||actual.forecastDate!==base.forecastDate||
+      actual.projectGroupId!==base.projectGroupId||restoringNow&&actual.forecastDate!==base.forecastDate||
       !submittingNow&&!equivalent(actual.review,base.review)||submittingNow&&base.current.baseline&&!equivalent(actual.current.baseline,base.current.baseline))
     fail('SCOPED_IMPACT_CHANGED','官网回读发现未在确认范围内的影响');
    base=actual;parts.push({id:action.id,status:submittingNow&&status==='submitted'?'pending':'applied',revision:base.revision});
@@ -175,8 +175,10 @@ export function draftReport(record,native,selected){
  const rate=native?.completionRate,completionPercent=native?.available===true&&typeof rate==='number'&&Number.isFinite(rate)&&rate>=0&&rate<=100?rate:null;
  const forecastDate=record.forecastDate&&validDate(record.forecastDate)?record.forecastDate:null;
  const nextMilestone=milestone?{id:milestone.id,name:milestone.name,owner:milestone.owner||null,basis:'ready incoming work in final plan'}:null;
+ const work=edges.filter(e=>!e.dashed),completed=work.filter(e=>e.completedAt).length;
  const known=value=>value??'待核实';
  return {status:'draft',sent:false,source:{planId:record.id,revision:record.revision},title:record.current.title,completionPercent,forecastDate,nextMilestone,
-  text:`进度简报｜${record.current.title}\n完成率：${completionPercent===null?'待核实':completionPercent+'%'}；预计完成：${known(forecastDate)}。\n下一里程碑：${known(nextMilestone?.name)}；负责人：${known(nextMilestone?.owner)}。`,
+  work:{completed,remaining:work.length-completed,scope:'non_dummy_plan_edges'},
+  text:`进度简报｜${record.current.title}\n已完成：${completed} 条工作连线；完成率：${completionPercent===null?'待核实':completionPercent+'%'}；预计完成：${known(forecastDate)}。\n剩余：${work.length-completed} 条工作连线；下一里程碑：${known(nextMilestone?.name)}${nextMilestone?.owner?'；负责人：'+nextMilestone.owner:''}。`,
   ...(milestone?{}:{milestoneCandidates:candidates.map(n=>({id:n.id,name:n.name,owner:n.owner||null}))})};
 }

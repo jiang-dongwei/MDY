@@ -11,6 +11,7 @@
 - `mdy_workflow`：`topic=engineering` 查看工程成果查找、关联和审核完整流程。
 - `records.taskSchedule` / `records.workPage`：分别看立项任务有效期限及计划连线期限；查询原定、实际和审核日期时不能互相替代。
 - `records.projectStageStatus`：先看官网明确列出的阻塞、当前账号可执行动作与实际审核状态；审核通过不代表所有逾期或缺项已消除。
+- [计划图单次确认流程](SCOPED_UPDATE.md)：查看 `plan.scopedUpdate` 支持的具体步骤与本地群报草稿模板。仅当当前计划页有唯一可用的官网自动审核按钮时，才预览该组合；没有明确依据就分步处理。
 - 正式写入仍走原账号预览与确认。出现未知结果时查原 `jobId` / `requestId`，不要重复提交或换账号、换 API 通道。
 
 ## 已知边界

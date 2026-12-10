@@ -200,6 +200,7 @@
                     "records.projectGraphs",
                     "schedule.updateInputs",
                     "progress.complete",
+                    "plan.scopedUpdate",
                     "graph.relations",
                     "graph.inspect",
                     "graph.simplify",

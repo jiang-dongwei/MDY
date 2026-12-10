@@ -76,6 +76,17 @@ test('missing support, incorrect history, bad dependency or unconfirmed set cann
  }
 });
 
+test('derived forecast can change during approved scheduling steps; draft uses the final readback',async()=>{
+ const f=await fixture();await f.preview();
+ f.afterPost=(path,record)=>{
+  if(path.endsWith('/submit'))record.forecastDate='2026-12-16';
+  if(path.endsWith('/change'))record.forecastDate='2026-12-18';
+ };
+ const result=await f.execute(),data=result.steps[0].data;
+ assert.equal(writeStatus(result),'success');assert.equal(data.draft.forecastDate,'2026-12-18');
+ assert.deepEqual(data.draft.work,{completed:1,remaining:1,scope:'non_dummy_plan_edges'});
+});
+
 test('no direct executor call, changed version or revoked scope can use the confirmation',async()=>{
  const f=await fixture();await f.preview();f.record().revision++;
  await assert.rejects(f.execute(),{code:'VERSION_CONFLICT',outcome:'not_executed'});assert.deepEqual(f.posts,[]);
