@@ -1,5 +1,12 @@
 import {fail} from './core.js';
 import {commissionRead,taskCompletionRead,workspacePath} from './workspace.js';
+import {edgeDeadline,projectStagePage,stageDiagnosis,taskDeadline} from './record-diagnostics.js';
+
+async function sameSession(request,session,reason){
+ const latest=await request('/api/session');
+ if(latest?.actor!==session.actor||latest.username!==session.username||latest.role!==session.role||latest.mustChangePassword)
+  fail('HISTORY_CONTEXT_MISMATCH',reason);
+}
 
 function requireData(condition,description){
   if(!condition)fail('INVALID_SITE_DATA',description);
@@ -87,9 +94,31 @@ async function taskCompletionStatus(data,taskId,session){
   if(data.canSubmit===true&&(!review||hasCycle&&['missing','returned'].includes(state)))availableActions.push('submit');
   if(data.approver===true&&hasCycle&&state==='pending')availableActions.push('reject','approve');
   const revision=await digest([session.username,session.actor,data.review,data.task,data.engineering,data.events]);
+  const approval=Array.isArray(data.events)?data.events.findLast(event=>event.action==='approve'&&event.cycle===review?.cycle):null;
+  const approverName=typeof review?.approved_by==='string'?review.approved_by:approval?.actor;
   return {taskId,revision,enabled:true,taskNumber:task.number,taskStatus:task.status??null,
     actualCompletionDate:task.completedAt??null,reviewDate:review?.completion_date??null,
-    reviewState:state,reviewCycle:review?.cycle??null,availableActions};
+    reviewState:state,reviewCycle:review?.cycle??null,
+    approver:typeof data.approver==='boolean'?data.approver:null,approvedBy:state==='approved'&&typeof approverName==='string'&&approverName?approverName:null,
+    availableActions};
+}
+
+async function readTaskSchedule(request,taskId,session){
+ const data=await request('/api/records/tasks');
+ requireData(Array.isArray(data),'站点没有返回任务清单');
+ const matches=data.filter(task=>task.id===taskId), task=matches[0];
+ if(matches.length!==1)fail(matches.length?'TARGET_AMBIGUOUS':'TARGET_NOT_FOUND','未找到唯一可见任务');
+ let completion;
+ try{
+  const read=await taskCompletionStatus(await request(workspacePath(taskCompletionRead,{taskId})),taskId,session);
+  completion=read.enabled&&(read.taskNumber!==task.number||read.taskStatus!==(task.status??null)||read.actualCompletionDate!==(task.completedAt??null))?
+   {status:'unknown',code:'VERSION_CONFLICT',availableActions:[]}:read;
+ }catch(error){
+  if(!['PERMISSION_DENIED','TARGET_NOT_FOUND','TARGET_TRASHED','UNSUPPORTED_BY_SITE','INVALID_SITE_DATA'].includes(error.code))throw error;
+  completion={status:'unknown',code:error.code,availableActions:[]};
+ }
+ await sameSession(request,session,'账号状态发生变化，未返回任务进度信息');
+ return {taskId,taskNumber:task.number,projectId:task.projectId??null,...taskDeadline(task),completion};
 }
 
 export async function readCompletionSnapshot(request,taskId,session,{includeWorkflow=false}={}){
@@ -104,6 +133,12 @@ export async function readCompletionSnapshot(request,taskId,session,{includeWork
 
 export async function readWorkspace(request,op,params,session){
   if(op===taskCompletionRead)return (await readCompletionSnapshot(request,params.taskId,session)).status;
+  if(op==='records.taskSchedule')return readTaskSchedule(request,params.taskId,session);
+  if(op==='records.projectStageStatus'){
+    const page=await projectStagePage(request,params.projectId);
+    await sameSession(request,session,'账号状态发生变化，未返回项目阶段信息');
+    return stageDiagnosis(page,params.projectId,params.stage);
+  }
   let data;
   try{data=await request(workspacePath(op,params));}
   catch(error){
@@ -112,9 +147,7 @@ export async function readWorkspace(request,op,params,session){
     throw error;
   }
   if(op===commissionRead){
-    const latest=await request('/api/session');
-    if(latest?.actor!==session.actor||latest.username!==session.username||latest.mustChangePassword)
-      fail('HISTORY_CONTEXT_MISMATCH','账号状态发生变化，未返回提成分配信息');
+    await sameSession(request,session,'账号状态发生变化，未返回提成分配信息');
     return commissionSummary(data,params.projectId);
   }
   if(op==='records.requestPage')return requestPage(data,params);
@@ -126,5 +159,6 @@ export async function readWorkspace(request,op,params,session){
       Number.isSafeInteger(data.page)&&data.page>0&&Number.isSafeInteger(data.pageSize??data.size)&&(data.pageSize??data.size)>0,
       '站点没有返回该查询的分页结果；不能用旧的无分页列表推算筛选结果');
   }
+  if(op==='records.workPage')return {...data,items:data.items.map(row=>row.planId?{...row,deadlineDiagnosis:edgeDeadline(row)}:row)};
   return data;
 }

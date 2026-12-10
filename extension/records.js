@@ -7,6 +7,8 @@ import {changeCompletion} from './task-completion.js';
 import {runEngineering} from './engineering-results.js';
 import {isProductionTask,matchProduction,planProductionEvidence,taskProductionEvidence} from './plan-relations.js';
 import {nodeLinkImpact,recordLinkImpact} from './plan-impact.js';
+import {projectStagePage,projectTodoItems,stageDiagnosis,taskAssociation} from './record-diagnostics.js';
+import {validateTaskForm} from './task-form.js';
 
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests','records.projectGraphs':'/api/records/projects'};
 export const recordWrites = ['records.changeCompletion','records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
@@ -17,8 +19,8 @@ export function isDuplicateNodeRequestRejection(error) {
 }
 const listPath = kind => '/api/records/' + (kind === 'project' ? 'projects' : 'tasks');
 export const projectRecordFields = ['kind','referenceNumber','shortName','customerGroupName','internalGroupName','projectGroupName','owner','category','status','startDate','targetDate','note'];
-export const taskRecordFields = ['projectId','type','subject','boardName','owner','status','completedAt','targetDate','content','deliverable','note'];
-export const taskCancellationFields = [...taskRecordFields,'boardSource','wxNumber'];
+export const taskRecordFields = ['projectId','type','subject','boardName','boardSource','wxNumber','owner','status','completedAt','targetDate','content','deliverable','note'];
+export const taskCancellationFields = taskRecordFields;
 const taskTransitionFrom=new Map([['已取消','待验收'],['待验收','已取消']]);
 const pairedTaskTransition = p => p.kind==='task' && p.action==='update' &&
  taskTransitionFrom.has(p.payload?.status) && Object.keys(p.payload).length===1;
@@ -53,21 +55,27 @@ export function isProjectStatusUpdate(params, before) {
 }
 export const normalizeRecordPlanId = value => value === null ? '' : value;
 
-function verifyProductionLink(rows,current,plans,projects,p){
+async function verifyProductionLink(request,rows,current,plans,p){
  const reject=(code,message,diagnostic)=>{
   throw Object.assign(Error(message),{code,outcome:'not_executed',...(diagnostic?{diagnostic}:{})});
  };
  if(!p.production)reject('INVALID_SCHEMA','生产任务挂图需核对型号、数量和批次');
- assert(typeof current.projectId==='string'&&current.projectId.length>0,'生产任务缺少项目依据');
  const localTasks=rows.filter(task=>task.projectId===current.projectId&&(task.id===current.id||isProductionTask(task)));
  const task=matchProduction(localTasks,p.production,taskProductionEvidence);
- const plan=matchProduction(plans.filter(row=>row.id===p.planId||Object.values(planProductionEvidence(row)).some(values=>values.size)),p.production,planProductionEvidence);
+ const listed=plans.find(row=>row.id===p.planId);
+ const record=await request('/api/plans/'+encodeURIComponent(p.planId));
+ if(record?.id!==p.planId||!record.current||record.revision!==listed?.revision)
+  reject('VERSION_CONFLICT','目标计划图详情与列表版本不一致，请重新读取');
+ const candidates=plans.map(row=>row===listed?{...row,current:record.current}:row);
+ const plan=matchProduction(candidates.filter(row=>row.id===p.planId||Object.values(planProductionEvidence(row)).some(values=>values.size)),p.production,planProductionEvidence);
  if(task.status!=='matched'||task.id!==current.id||plan.status!=='matched'||plan.id!==p.planId)
   reject(task.status==='ambiguous'||plan.status==='ambiguous'?'TARGET_AMBIGUOUS':'VERSION_CONFLICT',
    '型号、数量或批次不足或冲突；仅列候选，不关联计划',{task,plan,automaticRetry:false});
+ const projects=await request('/api/records/projects');
  if(!Array.isArray(projects))reject('INVALID_SITE_DATA','不能核对候选图的项目总图关系');
  if((current.planId&&current.planId!==p.planId)||projects.some(row=>row.planId===p.planId)||rows.some(row=>row.id!==current.id&&row.planId===p.planId))
   reject('VERSION_CONFLICT','任务已有其他自有图，或候选图已被用作项目总图或其他任务自有图；不自动关联',{task,plan,automaticRetry:false});
+ return {task,plan,scope:'visible_tasks_and_listed_plans_with_target_detail'};
 }
 
 export async function runRecord(request, step, envelope,session) {
@@ -102,7 +110,7 @@ export async function runRecord(request, step, envelope,session) {
  if(current&&!equivalent(current,p.before))fail('VERSION_CONFLICT','记录已变化，请重新读取并预览');
  if(cancel && (current.status!==taskTransitionFrom.get(p.payload.status)||!meta.statuses?.includes(p.payload.status)))
   fail('VERSION_CONFLICT','任务当前状态不符合待验收与取消互转，或目标状态已不在官网可选范围。');
- let payload;
+ let payload,taskForm,association,productionMatch;
  if(review&&['nodes','link'].includes(action))payload=current.payload;
  else if(!link){
   assert(p.payload,'需要项目或任务变更内容');
@@ -113,6 +121,7 @@ export async function runRecord(request, step, envelope,session) {
   payload={...Object.fromEntries(Object.entries(original||{}).filter(([key])=>fields.includes(key))),...p.payload};
   if(kind==='task'){
    assert(meta.types?.includes(payload.type),'任务类型已变化，请读取 records.meta');
+   if(!cancel&&(!review||p.decision==='approve'))taskForm=validateTaskForm(payload,p.payload,original,action,meta);
    payload.title=taskTitle(payload,original);
    if(payload.status)assert(meta.statuses?.includes(payload.status),'任务状态无效');
    const projects=await request('/api/records/projects');
@@ -136,13 +145,16 @@ export async function runRecord(request, step, envelope,session) {
  if(link&&p.production)assert(kind==='task'&&p.planId,'生产消歧仅适用于任务自有图的关联');
  if(link&&p.planId){
   const plans=await request('/api/plans');
-  assert(Array.isArray(plans)&&plans.some(r=>r.id===p.planId),'关联计划必须使用稳定 ID');
-  if(envelope.mode==='preview'){
-   const matches=plans.filter(r=>r.id===p.planId);
-   if(matches.length===1)linkedPlan=matches[0];
-  }
+  const matches=Array.isArray(plans)?plans.filter(r=>r.id===p.planId):[];
+  assert(matches.length===1,'关联计划必须使用唯一稳定 ID');
+  if(envelope.mode==='preview')linkedPlan=matches[0];
   if(kind==='task'&&(p.production||isProductionTask(current)))
-   verifyProductionLink(linkTaskRows,current,plans,await request('/api/records/projects'),p);
+   productionMatch=await verifyProductionLink(request,linkTaskRows,current,plans,p);
+ }
+ if(link&&kind==='task'){
+  association=taskAssociation(current,Boolean(p.planId));
+  if(association.status==='blocked')throw Object.assign(Error(association.reason),{code:'UNSUPPORTED_BY_SITE',outcome:'not_executed',
+   diagnostic:{association,productionMatch:productionMatch??null,automaticRetry:false}});
  }
  const endpoint=review?'/api/records/requests/'+encodeURIComponent(p.requestId)+'/review':link?'/api/records/link':'/api/records/requests';
  const body=review?{decision:p.decision,payload,note:p.note||''}:link?{kind,targetId,planId:p.planId}:{kind,action,targetId,payload,direct:p.direct||false};
@@ -154,9 +166,10 @@ export async function runRecord(request, step, envelope,session) {
   review?recordReviewPermission(current):recordSubmissionPermission(meta,step.op,p.direct?'direct':'review');
  const transitionRequests=cancel?await request('/api/records/requests'):null;
  if(cancel&&pendingTaskEdit(transitionRequests,targetId))fail('VERSION_CONFLICT','该任务已有修改或关联待审，请先核对原申请及实际生效状态。');
- if(envelope.mode==='preview')return {data:{before:current,after:body,notice,...(link&&p.production?{production:p.production}:{}),
+ if(envelope.mode==='preview')return {data:{before:current,after:body,notice,...(productionMatch?{production:p.production,productionMatch}:{}),
   ...(link?{collateralImpact:recordLinkImpact(current,kind,p.planId,linkedPlan)}:{}),
-  permission:previewPermission(),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
+  ...(association?{association}:{}),...(taskForm?{taskForm}:{}),permission:previewPermission(),
+  expectedStatus:link?'linked-or-pending-if-accepted':review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
  const previousRequests=review?[]:transitionRequests??await request('/api/records/requests');
  const taskCreate=!review&&kind==='task'&&action==='create'&&!p.direct;
  const previousTaskIds=new Set(taskCreate?(await request(listPath('task'))).map(task=>task.id):[]);
@@ -246,17 +259,20 @@ async function runProjectTodo(request,step,envelope){
  const p=step.params, submit=step.op==='records.submitProjectStage';
  if(envelope.execution?.backup)fail('UNSUPPORTED_BY_SITE','项目阶段操作没有历史恢复接口');
  const lookup=async()=>{
-  const result=await request('/api/records/project-todos');
-  if(!Array.isArray(result?.rows))fail('INVALID_SITE_DATA','待办接口未返回明细');
-  return result.rows.filter(row=>row.projectId===p.projectId&&
-   (submit?row.step===p.stage:row.step==='quality'&&(row.issue??row.issueKey??row.key)===p.issue));
-};
- const matches=await lookup(), before=matches[0];
- if(matches.length!==1||!equivalent(before,p.before))fail('VERSION_CONFLICT','待办状态已变化或目标不唯一');
+  const result=submit?await projectStagePage(request,p.projectId):await request('/api/records/project-todos');
+  const items=projectTodoItems(result);
+  if(!items)fail('INVALID_SITE_DATA','待办接口未返回明细');
+  return {result,matches:items.filter(row=>row.projectId===p.projectId&&
+   (submit?row.step===p.stage:row.step==='quality'&&(row.issue??row.issueKey??row.key)===p.issue))};
+ };
+ const {result,matches}=await lookup(), before=matches[0];
+ const diagnosis=submit?stageDiagnosis(result,p.projectId,p.stage):null;
+ const refuse=(code,message)=>{throw Object.assign(Error(message),{code,outcome:'not_executed',...(diagnosis?{diagnostic:diagnosis}:{})});};
+ if(matches.length!==1||!equivalent(before,p.before))refuse('VERSION_CONFLICT','待办状态已变化或目标不唯一');
  const version=Number(before.latest?.id??0);
  if(submit){
-  if(before.canSubmit!==true||before.qualityBlocked||before.blocker||before.latest?.status==='approved'||version!==p.version)
-   fail('PERMISSION_DENIED','当前项目阶段的提交条件或版本不匹配');
+  if(version!==p.version)refuse('VERSION_CONFLICT','项目阶段版本已变化，请重新读取和预览');
+  if(!diagnosis.availableActions.includes('submit'))refuse('PERMISSION_DENIED',diagnosis.reason);
  }else{
   if(before.canHandle!==true||before.excluded||!p.issue.startsWith('missing:'))
    fail('PERMISSION_DENIED','当前质量待办不可排除');
@@ -264,15 +280,17 @@ async function runProjectTodo(request,step,envelope){
  }
  const body=submit?{projectId:p.projectId,step:p.stage,action:'submit',version,reason:''}:
   {projectId:p.projectId,issue:p.issue,reason:p.reason.trim()};
- if(envelope.mode==='preview')return {data:{before,after:body,permission:todoPermission(before,step.op,p.issue)},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before,after:body,permission:todoPermission(before,step.op,p.issue),...(diagnosis?{diagnosis}:{})},serverVerified:false};
+ let posted=false;
  try{
   await request(submit?'/api/records/project-todos':'/api/records/project-checks','POST',body);
-  const rows=await lookup(), after=rows[0];
+  posted=true;
+  const {matches:rows}=await lookup(), after=rows[0];
   const verified=rows.length===1&&(submit?Number(after.latest?.id)>version&&after.latest.status==='approved':after.excluded===body.reason);
   if(!verified)fail('SERVER_NOT_CONFIRMED','项目待办写入后未读到对应回执');
   return {data:{record:after},serverVerified:true};
  }catch(error){
-  error.outcome??=['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';
+  error.outcome??=!posted&&['PERMISSION_DENIED','VERSION_CONFLICT','INVALID_SITE_DATA'].includes(error.code)?'not_executed':'unconfirmed';
   throw error;
  }
 }

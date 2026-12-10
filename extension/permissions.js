@@ -1,3 +1,5 @@
+import {projectTodoItems,stageDiagnosis} from './record-diagnostics.js';
+
 const scopes={
  'records.linkNode':'task','records.submitProjectStage':'project','records.excludeProjectCheck':'project',
  'records.review':'request','task.assign':'plan_edge','task.updateStatus':'plan_edge'
@@ -63,9 +65,14 @@ export async function readPermission(request,session,p){
  }else if(p.action==='records.submitProjectStage'||p.action==='records.excludeProjectCheck'){
   if(p.action==='records.submitProjectStage'?!p.stage:!p.issue)return {...output,...unknown('target','请指定具体项目阶段或质量待办编号。')};
   const page=await request('/api/records/project-todos');
-  const row=one(page?.rows,r=>r.projectId===p.id&&(p.action==='records.submitProjectStage'?r.step===p.stage:r.step==='quality'&&(r.issue??r.issueKey??r.key)===p.issue));
+  const row=one(projectTodoItems(page),r=>r.projectId===p.id&&(p.action==='records.submitProjectStage'?r.step===p.stage:r.step==='quality'&&(r.issue??r.issueKey??r.key)===p.issue));
   if(!row)return unavailable();
   value=todoPermission(row,p.action,p.issue);
+  if(p.action==='records.submitProjectStage'){
+   const {before,...diagnosis}=stageDiagnosis(page,p.id,p.stage);
+   if(value.decision==='direct'&&!diagnosis.availableActions.includes('submit'))value=unknown(value.basis,diagnosis.reason);
+   output.diagnosis=diagnosis;
+  }
  }else if(p.action==='records.review'){
   const row=one(await request('/api/records/requests'),r=>r.id===p.id);
   if(!row)return unavailable();

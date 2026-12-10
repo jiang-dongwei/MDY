@@ -27,7 +27,10 @@ function fixture(){
    '/api/session':session,'/api/records/projects':projects,'/api/records/tasks':tasks,
    '/api/plans':plans,'/api/records/meta':{canAssociate:true,reviewer:true},'/api/records/requests':[],'/api/work-tasks':[]
   };
-  if(path==='/api/plans/G7')return {id:'G7',revision:1,current:{planOwner:session.actor,nodes:[],edges:[]}};
+  if(path.startsWith('/api/plans/')){
+   const row=plans.find(row=>path==='/api/plans/'+row.id);assert.ok(row,path);
+   return structuredClone({id:row.id,revision:row.revision,current:{planOwner:session.actor,nodes:[],edges:[],...row.current}});
+  }
   assert.ok(Object.hasOwn(data,path),path);return structuredClone(data[path]);
  });
  const run=(op,params,mode='execute',target)=>api.run({op,params,target},{mode,requestId:'fixture'});
@@ -57,19 +60,22 @@ test('project lookup keeps overview, own graph and node associations separate ev
  assert.deepEqual(f.writes,[]);
 });
 
-test('same model 3, 7 and 50 are disambiguated independently and linked only after preview',async()=>{
+test('same model 3, 7 and 50 are disambiguated but a matched project task cannot attach its own graph',async()=>{
  const f=fixture();
  f.tasks.push({...f.tasks[1],id:'OUTSIDE',projectId:'OTHER'});
  for(const quantity of quantities){
   assert.deepEqual((await f.read(identity(quantity))).data.productionMatch,{status:'matched',candidateIds:['T'+quantity],id:'T'+quantity});
  }
- const task=f.tasks[1],view=await f.link(task,'G7',identity(7),'preview');
- assert.equal(view.serverVerified,false);
- assert.deepEqual(view.data.production,identity(7));
+ const task=f.tasks[1];
+ for(const mode of ['preview','execute'])await assert.rejects(f.link(task,'G7',identity(7),mode),error=>{
+  assert.equal(error.code,'UNSUPPORTED_BY_SITE');
+  assert.equal(error.outcome,'not_executed');
+  assert.equal(error.diagnostic.association.status,'blocked');
+  assert.equal(error.diagnostic.productionMatch.task.id,'T7');
+  assert.equal(error.diagnostic.productionMatch.plan.id,'G7');
+  return true;
+ });
  assert.deepEqual(f.writes,[]);
- assert.equal((await f.link(task,'G7',identity(7))).serverVerified,true);
- assert.deepEqual(f.writes,[{kind:'task',targetId:'T7',planId:'G7'}]);
- assert.deepEqual(f.tasks.map(row=>row.planId),['','G7','','']);
 });
 
 test('insufficient, conflicting, ambiguous, and cross-target production evidence never sends POST',async()=>{
@@ -109,9 +115,25 @@ test('a same-quantity task with a different batch is distinct; conflicts only re
 
 test('execution rejects a changed plan batch even after a valid preview',async()=>{
  const f=fixture();
+ f.tasks[1].projectId='';
  const params={kind:'task',targetId:'T7',before:structuredClone(f.tasks[1]),planId:'G7',production:identity(7)};
- assert.equal((await f.run('records.link',params,'preview')).serverVerified,false);
+ const result=await f.run('records.link',params,'preview');
+ assert.equal(result.serverVerified,false);
+ assert.equal(result.data.association.status,'unverified');
+ assert.equal(result.data.permission.decision,'unknown');
  f.plans[1].title=labelled({...identity(7),batch:'UPDATED'});
  await assert.rejects(f.run('records.link',params),{code:'VERSION_CONFLICT',outcome:'not_executed'});
+ assert.deepEqual(f.writes,[]);
+});
+
+test('production identity can combine structured fields, notes, and the first node without fuzzy matches',async()=>{
+ const f=fixture(),task=f.tasks[1],graph=f.plans[1];
+ Object.assign(task,{subject:'Manufacturing order',title:'Manufacturing order',metadata:{production:{sku:model}},note:'数量：7；批次：LOT-7'});
+ Object.assign(graph,{title:'Manufacturing graph',metadata:{production:{sku:model}},note:'数量：7',current:{nodes:[{content:'批号：LOT-7'}]}});
+ await assert.rejects(f.link(task,graph.id,identity(7),'preview'),error=>error.diagnostic?.productionMatch?.plan?.id===graph.id);
+ graph.current.nodes.unshift({content:'LOT-7 pending text; see next node'});
+ await assert.rejects(f.link(task,graph.id,identity(7),'preview'),error=>error.diagnostic?.plan?.status==='insufficient');
+ graph.current.nodes[0].content='LOT：OTHER';
+ await assert.rejects(f.link(task,graph.id,identity(7),'preview'),error=>error.diagnostic?.plan?.status==='not_found');
  assert.deepEqual(f.writes,[]);
 });

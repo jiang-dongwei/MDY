@@ -50,7 +50,7 @@ export const parameterSchemas={
 };
 const recordKind={enum:['project','task']}, basis={type:'object'};
 const projectPayload=object({kind:{enum:['customer','internal']},referenceNumber:nonempty,shortName:nonempty,customerGroupName:string,internalGroupName:string,projectGroupName:string,owner:nonempty,category:string,status:{enum:['已启动','未启动','暂停','已完成','已取消']},startDate:string,targetDate:string,note:string},['kind','referenceNumber','shortName','owner']);
-const taskPayload=object({projectId:nonempty,type:nonempty,subject:nonempty,boardName:string,owner:nonempty,status:string,completedAt:string,targetDate:string,content:string,deliverable:string,note:string},['projectId','type','subject','owner']);
+const taskPayload=object({projectId:nonempty,type:nonempty,subject:nonempty,boardName:string,boardSource:{enum:['company','customer','none']},wxNumber:string,owner:nonempty,status:string,completedAt:string,targetDate:string,content:string,deliverable:string,note:string},['projectId','type','subject','owner']);
 const payload={oneOf:[projectPayload,taskPayload]};
 const taskTransitionPayload=object({status:{enum:['已取消','待验收']}},['status']);
 for(const op of ['records.meta','records.projects','records.tasks','records.requests'])parameterSchemas[op]=object({});

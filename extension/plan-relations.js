@@ -1,3 +1,5 @@
+import {edgeDeadline,taskAssociation,taskDeadline} from './record-diagnostics.js';
+
 // All identifiers below are server identifiers. Titles and business numbers can repeat.
 export function planAccess(session,record,listed) {
   const owner=record.current.planOwner===session.actor;
@@ -36,19 +38,24 @@ export const productionIdentitySchema={type:'object',additionalProperties:false,
 
 // Only accept explicitly labelled values in fields the site already returns. Do not
 // interpret a bare number, a model suffix, or a date as a quantity or a batch.
-const labels={'型号':'model','数量':'quantity','批次':'batch'};
-const identityKeys=Object.values(labels);
+const labels={'型号':'model','SKU':'model','MODEL':'model','数量':'quantity','QTY':'quantity','QUANTITY':'quantity',
+  '批次':'batch','批号':'batch','LOT':'batch','BATCH':'batch'};
+const identityKeys=['model','quantity','batch'];
 function canonical(key,value){
   if(key!=='quantity')return typeof value==='string'?value.trim()||null:null;
   const quantity=typeof value==='string'&&/^[1-9][0-9]*$/.test(value.trim())?Number(value):value;
   return Number.isSafeInteger(quantity)&&quantity>0?quantity:null;
 }
-function productionEvidence(...text){
+function productionEvidence(structured,...text){
   const values=Object.fromEntries(identityKeys.map(key=>[key,new Set()]));
+  for(const source of structured)if(source&&typeof source==='object'){
+    for(const [key,aliases] of Object.entries({model:['model','sku'],quantity:['quantity','qty'],batch:['batch','lot']}))
+      for(const field of aliases)if(Object.hasOwn(source,field))values[key].add(canonical(key,source[field]));
+  }
   for(const field of text)if(typeof field==='string'){
     for(const segment of field.split(/[;,，；|\r\n]+/)){
-      const match=segment.trim().match(/^(型号|数量|批次)\s*[:：](.*)$/u);
-      if(match){const key=labels[match[1]];values[key].add(canonical(key,match[2]));}
+      const match=segment.trim().match(/^(型号|数量|批次|批号|SKU|MODEL|QTY|QUANTITY|LOT|BATCH)\s*[:：](.*)$/iu);
+      if(match){const key=labels[match[1].toUpperCase()];values[key].add(canonical(key,match[2]));}
     }
   }
   return values;
@@ -56,9 +63,13 @@ function productionEvidence(...text){
 
 export function taskProductionEvidence(task){
   const prefix=typeof task.type==='string'&&[task.type+'_',task.type+'-'].find(value=>task.title?.startsWith?.(value));
-  return productionEvidence(task.subject,prefix?task.title.slice(prefix.length):task.title);
+  return productionEvidence([task.production,task.metadata?.production],task.subject,prefix?task.title.slice(prefix.length):task.title,task.note);
 }
-export const planProductionEvidence=plan=>productionEvidence(plan.title);
+export function planProductionEvidence(plan){
+  const current=plan.current,first=current?.nodes?.[0];
+  return productionEvidence([plan.production,plan.metadata?.production,current?.production,current?.metadata?.production,first?.production,first?.metadata?.production],
+    plan.title,plan.note,current?.title,current?.note,first?.name,first?.content);
+}
 export const isProductionTask=task=>/生产/u.test(task.type??'')||Object.values(taskProductionEvidence(task)).some(values=>values.size);
 
 export function matchProduction(rows,selector,evidence){
@@ -101,7 +112,8 @@ export async function readProjectGraphs(request,{projectId,production},session){
   if(matches.length!==1)throw Object.assign(Error('未找到唯一可见项目'),{code:matches.length?'TARGET_AMBIGUOUS':'TARGET_NOT_FOUND'});
   const project=matches[0], rows=tasks.filter(task=>task.projectId===projectId);
   return {scope:'server_returned_visible_list',project:{id:project.id,number:project.number,overviewPlanId:linkId(project.planId)},
-    tasks:rows.map(task=>({id:task.id,number:task.number,type:task.type,subject:task.subject,title:task.title,...taskGraphFields(task,project)})),
+    tasks:rows.map(task=>({id:task.id,number:task.number,type:task.type,subject:task.subject,title:task.title,...taskGraphFields(task,project),
+      deadlineDiagnosis:taskDeadline(task),standaloneAssociation:taskAssociation(task)})),
     ...(production?{productionMatch:matchProduction(rows.filter(isProductionTask),production,taskProductionEvidence)}:{})};
 }
 
@@ -125,12 +137,13 @@ export function planRelations(record,listed,projects,tasks,meta,session,workTask
       projectNodeId:t.projectNodeId||null,projectNodePlanId:t.projectPlanId||null,
       ...taskGraphFields(t,projects.find(project=>project.id===t.projectId)),
       taskPlanDate:t.taskPlanDate,projectNodeDate:t.projectNodeDate,targetDate:t.targetDate,
-      plannedDate:t.plannedDate,plannedDateSource:t.plannedDateSource,canModify:t.canModify})),
+      plannedDate:t.plannedDate,plannedDateSource:t.plannedDateSource,canModify:t.canModify,
+      deadlineDiagnosis:taskDeadline(t),standaloneAssociation:taskAssociation(t)})),
     workTasks:workTasks.filter(item=>item.planId===id).map(item=>({
       from:item.from,to:item.to,executor:item.executor,revision:item.revision,
       canAssign:!session.mustChangePassword && item.canAssign===true && item.revision===record.revision,
       canComplete:!session.mustChangePassword && item.canComplete===true && item.revision===record.revision,
-      stale:item.revision!==record.revision})),
+      stale:item.revision!==record.revision,deadlineDiagnosis:item.revision===record.revision?edgeDeadline(item):null})),
     graph:branchMap(record.current)};
 }
 

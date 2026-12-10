@@ -26,6 +26,8 @@ export const engineeringRead='records.engineeringResults';
 const engineeringSelection={taskId,projectId:id,number:{...id,maxLength:100},version:{...id,maxLength:100}};
 
 const routes = {
+  'records.projectStageStatus':['/api/records/project-todos',{projectId:id,stage:{enum:['tasks','keys','plan']}},['projectId','stage']],
+  'records.taskSchedule':['/api/records/tasks',{taskId:{...id,pattern:'^[A-Za-z0-9_-]+$'}},['taskId']],
   'records.projectTaskTypes':['/api/records/project-task-types',{projectId:id},['projectId']],
   [taskCompletionRead]:['/api/records/tasks',{taskId:{...id,pattern:'^[A-Za-z0-9_-]+$'}},['taskId']],
   [engineeringRead]:['/api/records/tasks',engineeringSelection,Object.keys(engineeringSelection)],
