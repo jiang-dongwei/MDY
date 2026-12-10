@@ -12,6 +12,7 @@ import {validateStep,batchOperations} from './validation.js';
 import {auditGraph,simplifyDummies,expectedDuration,transitiveEdges} from './graph.js';
 import {mergeTasks,splitTask} from './task-transform.js';
 import {editNodes,planDiff,requestedChanges} from './local-edits.js';
+import {forecastDelta,planImpact} from './plan-impact.js';
 export const reads={'plan.list':'/api/plans','project.list':'/api/project-groups','group.list':'/api/visibility-groups','task.list':'/api/work-tasks','site.session':'/api/session','user.list':'/api/assignees'};
 export const writes=['plan.create','plan.update','plan.replace','plan.copy','plan.archive','plan.delete','plan.restore','node.create','node.update','node.remove','node.reorder','edge.create','edge.update','edge.remove','schedule.updateInputs','progress.update','progress.complete','review.submit','review.approve','review.reject','history.restore','project.create','project.assignPlan','group.create','group.update','group.remove','group.assign'];
 writes.push('plan.setBusinessAssistant');
@@ -25,6 +26,11 @@ function websiteState(record){
  const reviewStatus=record?.review?.status??null;
  return {reviewStatus,label:reviewStatus==='submitted'?'待审核':reviewStatus==='approved'?'审核通过':
   ['draft','modified','rejected'].includes(reviewStatus)?'已保存（未通过审核）':'已回读，审核状态未知'};
+}
+async function verifyProgressAccount(request,session){
+ const fresh=await request('/api/session');
+ if(!fresh?.actor||fresh.actor!==session.actor||fresh.username!==session.username||fresh.role!==session.role||fresh.mustChangePassword)
+  fail('HISTORY_CONTEXT_MISMATCH','登记实际完成日期期间账号或权限已变化');
 }
 export async function canEditPlan(request, record, session) {
  if (session.mustChangePassword || !session.actor) return false;
@@ -76,12 +82,19 @@ export class ApiAdapter{
  async run(s,e){
   const trace={};try{return await this.runInternal(s,e,trace);}catch(error){
    if(trace.projectPosted){error.outcome='unconfirmed';throw error;}
-   if(recordWrites.includes(s.op)||error.outcome)throw error;
+   if(recordWrites.includes(s.op)||error.outcome&&!trace.progressReadback)throw error;
    if(writes.includes(s.op)){
-    const conflict=error.code==='VERSION_CONFLICT';
-    error.outcome=conflict||['PERMISSION_DENIED','NOT_LOGGED_IN','INVALID_SCHEMA','INVALID_SITE_DATA','PLAN_NUMBER_CONFLICT'].includes(error.code)||!trace.submitted?'not_executed':'unconfirmed';
+    // A progress read failure after an acknowledged POST cannot prove write refusal.
+    const conflict=error.code==='VERSION_CONFLICT'&&!trace.progressReadback;
+    error.outcome=!trace.progressReadback&&(conflict||['PERMISSION_DENIED','NOT_LOGGED_IN','INVALID_SCHEMA','INVALID_SITE_DATA','PLAN_NUMBER_CONFLICT'].includes(error.code)||!trace.submitted)?'not_executed':'unconfirmed';
     if(conflict||trace.submitted){
-     try{const id=trace.id||await this.resolve(s.target);const latest=await this.request('/api/plans/'+encodeURIComponent(id));
+     try{const id=trace.id||await this.resolve(s.target);
+      if(trace.progressSession)await verifyProgressAccount(this.request,trace.progressSession);
+      const latest=await this.request('/api/plans/'+encodeURIComponent(id));
+      if(trace.progressSession){
+       if(latest?.id!==id)fail('INVALID_SITE_DATA','回读的计划 ID 不匹配');
+       await verifyProgressAccount(this.request,trace.progressSession);
+      }
       error.diagnostic={status:'read',latestVersion:latest.revision,latest,changedSinceRead:trace.before?planDiff(trace.before.current,latest.current):null,requestedFields:requestedChanges(s,latest.current),basisNote:trace.before?.revision===s.target?.version?'列出执行前读取与冲突后回读差异':'旧版本全文未提供，不能断言哪些字段发生冲突；列出拟改字段的最新值，请核对',choices:['保留网站最新内容，重新生成局部修改','核对冲突字段后提出新的明确修改'],automaticRetry:false};
      }catch(readError){error.diagnostic={status:'failed',code:readError.code||'READ_FAILED',automaticRetry:false};}
      if(conflict)error.message='网站上的计划刚刚发生了变化，本次修改未执行。'+(error.diagnostic.status==='read'?'已读取最新内容，请查看差异。':'最新内容暂未读到，请稍后只读查询。');
@@ -128,6 +141,7 @@ export class ApiAdapter{
  return {targetId:planId,beforeVersion:item.revision,afterVersion:after.revision,data:after,serverVerified:true};
  }
  let path,id,before,current,backupId,changes,flowCheck,canManage;
+ const progressEdit=op==='progress.update'||op==='progress.complete';
  if(op==='plan.create'){
   assert(!t.id&&!t.number,'新建独立计划不能指定现有计划目标');
   id=await operationId(e.requestId,s.id,'plan.create');current=nativePlan(p,session.actor);path='/api/plans';
@@ -169,7 +183,10 @@ export class ApiAdapter{
  if(op==='progress.read'||op==='review.status')return {data:op==='review.status'?before.review:current.edges.map(x=>({from:x.from,to:x.to,completedAt:x.completedAt})),serverVerified:true};
  if(op==='history.list')fail('UNSUPPORTED_BY_SITE','当前前端已禁用逐次编辑历史读取；不能伪造历史');
  canManage = session.role === 'admin' || current.planOwner === session.actor;
- const progressEdit = op === 'progress.update' || op === 'progress.complete';
+ if(progressEdit){
+  if(before.id!==id||!Number.isSafeInteger(before.revision)||before.revision<0)fail('INVALID_SITE_DATA','未能核对登记实际完成日期的计划和版本');
+  trace.progressSession=session;
+ }
  if (!canManage) {
   const contentEdit = batchOperations.includes(op) || op === 'plan.batch' || op === 'review.submit' || progressEdit;
   if (!contentEdit || !await canEditPlan(this.request, before, session)) fail('PERMISSION_DENIED');
@@ -287,7 +304,11 @@ export class ApiAdapter{
   try{previousDays=expectedDuration(before.current);}catch(error){if(error.code!=='INVALID_SCHEMA')throw error;}
   changes={...(changes||planDiff(before.current,current)),durationComparison:{beforeDays:previousDays,afterDays:projectedDays,deltaDays:previousDays===null?null:projectedDays-previousDays,scope:'基于连线估时的计划工期。实际日期及资源日历以项目回读为准。'}};
  }
+ const impactPreview=e.mode==='preview'&&before&&(progressEdit||op.startsWith('edge.')||op.startsWith('node.')||
+  ['plan.batch','plan.replace','plan.restoreSnapshot','schedule.updateInputs','graph.simplify','task.merge','task.split'].includes(op)||
+  op==='plan.update'&&(current.start!==before.current.start||current.deadline!==before.current.deadline));
  if(e.mode==='preview')return {data:{...(op==='plan.create'?{plannedTargetId:id}:{}),before:before?.current||null,after:['plan.delete','plan.archive'].includes(op)?null:current,revision:before?.revision,operation:op,rollback:'not_guaranteed',...(flowCheck?{flowCheck}:{}),changes:changes||planDiff(before?.current,current),
+  ...(impactPreview?{collateralImpact:planImpact(before,current)}:{}),
   ...(op==='plan.batch'?{permission:planBatchPermission(session,before,t,id)}:op==='plan.create'?{
    permission:{...permission('direct','plan.create.draft_only','本操作仅创建草稿，不提交审核；网站仍会校验当前账号及编号。'),targetId:id}
   }:{}),
@@ -301,13 +322,27 @@ export class ApiAdapter{
  if(path==='/api/plans')body={id,current,...(op==='plan.copy'?{copySourceId:before.id}:{})};
  else if(['plan.archive','plan.delete','plan.restore','review.submit','review.approve','review.reject','history.restore'].includes(op)){path+={'plan.archive':'/trash','plan.delete':'/trash','plan.restore':'/undelete','review.submit':'/submit','review.approve':'/review','review.reject':'/review','history.restore':'/restore'}[op];body={baseRevision:before.revision,operation};if(op.startsWith('review.')&&op!=='review.submit'){body.decision=op.split('.')[1];body.note=p.note||'';if(body.decision==='reject')assert(body.note.trim(),'退回需要 note');}if(op==='history.restore'){assert(Number.isInteger(p.targetRevision),'targetRevision 必须整数');body.targetRevision=p.targetRevision;}}
  else path+=canManage&&['plan.batch','plan.replace','plan.restoreSnapshot','task.split','node.reorder','node.batchUpdate','node.renumber'].includes(op)?'/import':'/change';
- await this.options.onPhase?.('submitting');await this.options.beforeSubmit?.();trace.id=id;trace.submitted=true;const written=await this.request(path,'POST',body);
+ await this.options.onPhase?.('submitting');
+ if(progressEdit)await verifyProgressAccount(this.request,session);
+ await this.options.beforeSubmit?.();
+ trace.id=id;trace.submitted=true;const written=await this.request(path,'POST',body);
+ if(progressEdit)trace.progressReadback=true;
  if(op==='plan.archive'||op==='plan.delete'){const trash=await this.request('/api/trash');if(!trash.some(x=>x.id===id))fail('SERVER_NOT_CONFIRMED','垃圾桶回读未找到目标');return {targetId:id,serverVerified:true,...(backupId?{backupId}:{}),data:{recoverable:true}};}
- await this.options.onPhase?.('verifying');const after=await this.request('/api/plans/'+encodeURIComponent(id));if(after.revision!==written.revision)fail('SERVER_NOT_CONFIRMED','回读版本不一致');
- if(['progress.complete','progress.update'].includes(op)&&(after.review?.status!==before.review?.status||after.forecastDate!==before.forecastDate))fail('SERVER_NOT_CONFIRMED','登记后审核状态或预测日期已变化，请核对原回执，不要重提');
+ await this.options.onPhase?.('verifying');
+ if(progressEdit)await verifyProgressAccount(this.request,session);
+ const after=await this.request('/api/plans/'+encodeURIComponent(id));
+ if(!after||!written||after.revision!==written.revision||progressEdit&&!Number.isSafeInteger(after.revision))fail('SERVER_NOT_CONFIRMED','回读版本不一致');
+ if(progressEdit){
+  await verifyProgressAccount(this.request,session);
+  if(after.id!==id||(Object.hasOwn(written,'id')&&written.id!==id)||after.revision!==before.revision+1)
+   fail('SERVER_NOT_CONFIRMED','登记回执与目标计划或紧接的版本不匹配，请核对原回执，不要重提');
+  if(!equivalent(after.review,before.review)||!equivalent(after.projectGroupId,before.projectGroupId)||!equivalent(after.collaborators,before.collaborators))
+   fail('SERVER_NOT_CONFIRMED','登记后审核、分组或协作状态已变化，请核对原回执，不要重提');
+ }
  if(op==='review.submit'&&!['approved','submitted'].includes(after.review?.status))fail('SERVER_NOT_CONFIRMED','提交后未能核实官网审核状态');
  let verification;
- if(path.endsWith('/change')||path==='/api/plans'||path.endsWith('/import'))verification=verifySaved(current,after.current,{strictLayout:['node.renumber','plan.replace','plan.restoreSnapshot'].includes(op)||op==='plan.batch'&&p.changes.some(c=>c.op==='node.renumber')});
- return {targetId:id,serverVerified:true,websiteState:websiteState(after),...(flowCheck?{flowCheck}:{}),...(backupId?{backupId}:{}),...(changes?{changes}:{}),...(verification?{verification}:{}),beforeVersion:before?.revision,afterVersion:after.revision,data:after};
+ if(path.endsWith('/change')||path==='/api/plans'||path.endsWith('/import'))verification=verifySaved(current,after.current,{strictFields:progressEdit,strictLayout:['node.renumber','plan.replace','plan.restoreSnapshot'].includes(op)||op==='plan.batch'&&p.changes.some(c=>c.op==='node.renumber')});
+ return {targetId:id,serverVerified:true,websiteState:websiteState(after),...(flowCheck?{flowCheck}:{}),...(backupId?{backupId}:{}),...(changes?{changes}:{}),...(verification?{verification}:{}),
+  ...(progressEdit?{derivedChanges:{forecastDate:forecastDelta(before.forecastDate,after.forecastDate)}}:{}),beforeVersion:before?.revision,afterVersion:after.revision,data:after};
  }
 }

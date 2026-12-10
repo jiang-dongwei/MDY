@@ -40,9 +40,11 @@ export function mergeRecovery(base,wanted,latest,{acceptConflicts=false}={}){
  return {current:out,conflicts,changes,structural,layoutChanged:!equivalent(latest.positions,out.positions)};
 }
 
-export function verifySaved(expected,actual,{strictLayout=false}={}){
- const fields=['title','planOwner','planNumber','start','deadline','nodes','edges','baseline'];
- if(Object.hasOwn(expected,'priority'))fields.push('priority');
+export function verifySaved(expected,actual,{strictLayout=false,strictFields=false}={}){
+ if(!actual||typeof actual!=='object'||Array.isArray(actual))fail('SERVER_NOT_CONFIRMED','未回读到计划业务字段');
+ const fields=strictFields?[...new Set([...Object.keys(expected),...Object.keys(actual)])].filter(k=>k!=='positions'):
+  ['title','planOwner','planNumber','start','deadline','nodes','edges','baseline'];
+ if(!strictFields&&Object.hasOwn(expected,'priority'))fields.push('priority');
  // The plan API adds visualIgnore:false to edges when the submitted option is absent.
  // This exact default has no business effect; true, unknown values and all other fields remain strict.
  let defaultedEdges=0;
