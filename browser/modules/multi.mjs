@@ -43,7 +43,7 @@ export function conflictKeys(preview){
 }
 const clashes=(left,right)=>left.includes('*')||right.includes('*')||left.some(key=>right.includes(key));
 const uncertain=new Set(['queued','dispatched','receipt_unavailable','unconfirmed','partially_executed','partial_success','partial_undo','partial_redo']);
-const targetBlocked=new Set([...uncertain,'pending','blocked','not_executed','interrupted','skipped']);
+const targetBlocked=new Set([...uncertain,'pending','stopped','blocked','not_executed','interrupted','skipped']);
 const itemKey=item=>JSON.stringify([item?.accountId,item?.previewJobId]);
 const dependencyMet=status=>['success','no_change'].includes(status);
 
@@ -162,7 +162,7 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
         const result=await execute(cfg,row.preview,{approval:args.approval,allowReview:args.allowReview??false,allowUnclassified:args.allowUnclassified??false,deadline,executionId,wait:true});
         if(useLedger){
           try{
-            if(['success','no_change','skipped','not_started','not_executed','interrupted','pending'].includes(result.status))useLedger.release(accountId,executionId);
+            if(['success','no_change','skipped','not_started','not_executed','interrupted','pending','stopped'].includes(result.status))useLedger.release(accountId,executionId);
             else if(result.jobId&&result.jobId!==executionId){useLedger.swap(accountId,executionId,result.jobId);}
           }catch(error){return {...result,coordinationWarning:error.message};}
         }
@@ -185,6 +185,7 @@ export async function multi(args,resolve,{check=async()=>{},load=loadPreview,loa
     const reviewer=typeof data?.reviewer==='string'&&data.reviewer.length<=100&&!/[\p{Cc}\p{Cf}]/u.test(data.reviewer)?data.reviewer.trim():'';
     const guidance=r.status==='pending'?{...(reviewer?{reviewer}:{}),next:'已送审，勿重提。用原申请查询进度；由有权限的审批人处理后，再核对业务是否生效。'}:
       row.preview?.result?.steps?.[0]?.data?.permission?.decision==='denied'?{next:'当前账号无此权限；请由有权人处理或走官网授权。不自动换号或重提。'}:{};
+    if(r.status==='stopped'){(groups.stopped??=[]).push({accountId:r.accountId,previewJobId:r.previewJobId,jobId:r.jobId,requestId:r.requestId??row.preview?.command?.requestId,targetId});continue;}
     groups[key].push({accountId:r.accountId,previewJobId:r.previewJobId,jobId:r.jobId,requestId:r.requestId??row.preview?.command?.requestId,applicationId,targetId,...guidance});
   }
   // Build a conservative continuation, not a replay list. Keep original dependency edges

@@ -66,7 +66,7 @@ def build(args):
                     if folder=='extension' and (f.name in {'manifest.json','local-task-recovery.js','START-HERE.txt','sidebar-loader.js','sidebar-ui.js'} or f.name.startswith('ui')): continue
                     if f.is_file() and f.suffix in ['.mjs','.js','.json','.html','.css','.md','.txt']: z.write(f,folder+'/'+f.name)
             z.writestr('browser/settings.json',json.dumps({**CONFIG,'version':version},indent=2)+'\n')
-            for name in ['cli.mjs','client-setup.mjs','common.mjs','bridge.mjs','gateway.mjs','updates.mjs','README.md','Chromium-LICENSE']:
+            for name in ['cli.mjs','client-setup.mjs','common.mjs','bridge.mjs','gateway.mjs','updates.mjs','README.md','SCOPED_UPDATE.md','Chromium-LICENSE']:
                 z.write(HERE/name,'browser/'+name)
             for f in sorted((HERE/'modules').glob('*.mjs')): z.write(f,'browser/modules/'+f.name)
             z.write(HERE/'modules/rules-defaults.json','browser/modules/rules-defaults.json')

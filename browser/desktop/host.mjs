@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {storeFor} from './accounts.mjs';
-import {here,read,save,settings} from '../common.mjs';
+import {here,home,read,save,settings} from '../common.mjs';
 
 const origin='https://plan.fpgabbs.cn';
 const siteSource=fs.readFileSync(path.resolve(here,'../extension/content.js'),'utf8');
@@ -47,7 +47,12 @@ export async function attachTerminal(p,conn,views,getActive,select,create,identi
       return [{result:await run(target.tabId,'return ('+func.toString()+')(...'+JSON.stringify(args)+');',where==='MAIN')}];
     }}
   };
-  globalThis.mdyDesktopIdentity={...identity,browserVersion:settings.version,waitForJobs:true};
+  globalThis.mdyDesktopIdentity={...identity,browserVersion:settings.version,waitForJobs:true,
+    async requireScopedAccount(){
+      const info=await identity.requireVerified(),file=path.join(home,'workspace-access.json');
+      if(info.accountId!==p.id||!fs.existsSync(file)||!read(file).ids?.includes(p.id))throw Error('当前核验账号已不在 MCP 工作区授权范围');
+      return info;
+    }};
   globalThis.chrome=chrome;globalThis.mdyDesktopPrivateStore=privateStore;
   await import('../../extension/background.js');
   const timer=setInterval(()=>alarms.emit({name:'xutu-mcp'}),30000);timer.unref();

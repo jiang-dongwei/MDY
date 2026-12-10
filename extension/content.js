@@ -1,5 +1,5 @@
 (()=>{
- if(globalThis.__xutuTerminalBridge==='4.6.1')return;globalThis.__xutuTerminalBridge='4.6.1';
+ if(globalThis.__xutuTerminalBridge==='4.6.2')return;globalThis.__xutuTerminalBridge='4.6.2';
  document.querySelectorAll('#xutu-theme-style,[data-xutu-component]').forEach(node=>node.remove());
  const error=code=>Object.assign(new Error(code),{code});
  async function handleMessage(m){
@@ -90,6 +90,12 @@
   }
   return {loaded:true,readVersion:1,projectId,section,taskTypes:types,stages};
  }
+ if(m.kind==='scopedAutoReview'){
+  const controls=[...document.querySelectorAll('button,input[type=submit],input[type=button]')].filter(el=>
+   (el.innerText??el.value??'').trim()==='提交并自动审核'&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+  return controls.length===1&&!controls[0].matches(':disabled')&&!controls[0].closest('[inert],[aria-disabled=true],[aria-hidden=true]');
+ }
+ if(m.kind==='scopedPlanPage')return {planUrlValue:new URL(location.href).searchParams.get('plan'),activeTarget:{number:document.getElementById('planNumber')?.value||'',owner:document.getElementById('planOwner')?.value||''}};
  if(m.kind==='inspect'){const ids=['new','nodeSubmit','edgeSubmit','rows','planOwner','planNumber','title'];return {projectTodos:await projectTodoDiagnostics(),projectWorkflow:projectWorkflowDiagnostics(),origin:location.origin,anchors:Object.fromEntries(ids.map(id=>[id,document.querySelectorAll('#'+id).length])),planUrlValue:new URL(location.href).searchParams.get('plan'),activeTarget:{number:document.getElementById('planNumber')?.value||'',owner:document.getElementById('planOwner')?.value||''},auth:'use site.session for authoritative result'};}
  const workspaceRead=m.method==='GET' && (/^\/api\/(?:plans|work-tasks(?:\/overdue-summary)?|number-claims(?:\/options)?|records\/(?:summary|list-summary|projects|tasks|project-todos|project-codex))(?:\?[A-Za-z0-9%&=+_.~*-]*)?$/.test(m.path)||m.path==='/api/boards'||/^\/api\/commissions\/(?!(?:my-tasks|review-queue)$)[A-Za-z0-9_-]+$/.test(m.path));
  const projectTodosWrite=m.method==='POST' && ['/api/records/project-todos','/api/records/project-checks'].includes(m.path);

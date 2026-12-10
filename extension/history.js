@@ -302,6 +302,7 @@ export class HistoryManager {
      if(c.conflicts.length&&!accepted)throw Object.assign(Error('相同字段发生变化，未覆盖。'),{code:undo?'UNDO_CONFLICT':'REDO_CONFLICT',diff:c.conflicts});
      const owner=current.record?.current?.planOwner||current.record?.planOwner||wanted.record?.current?.planOwner;if(role!=='admin'&&owner!==actor)fail('PERMISSION_DENIED');
      if(current.kind==='active'&&wanted.kind==='active'&&equivalent(model(current),model(wanted))){outcomes.push({targetId:id,parent:entry.historyId,status:'success',serverVerified:true,noChange:true});continue;}
+     await this.options.beforeRestoreSubmit?.();
      state.pending={requestId,parent:entry.historyId,targetId:id,before:{[id]:current},startedAt:new Date().toISOString(),recovery:true};await this.save(actor,state);
      const path='/api/plans/'+encodeURIComponent(id),operation=await operationId(requestId,index+':'+id);let written;
      if(wanted.kind!=='active'&&current.kind==='active')written=await this.request(path+'/trash','POST',{baseRevision:current.revision,operation});
@@ -315,10 +316,14 @@ export class HistoryManager {
       verification=verifySaved(wanted.record.current,after.record.current,{strictLayout:c.layoutChanged});
       if(!equivalent(after.record.review,wanted.record.review)||!equivalent(after.record.projectGroupId,wanted.record.projectGroupId))fail('SERVER_NOT_CONFIRMED','恢复后的审核或项目组发生变化');
      }
-     preview.basis[id]=after;state.expected[id]=after;state.pending=null;outcomes.push({targetId:id,status:'success',serverVerified:true,parent:entry.historyId,verification});await this.save(actor,state);
+     preview.basis[id]=after;state.expected[id]=after;state.pending=null;outcomes.push({targetId:id,status:'success',serverVerified:true,parent:entry.historyId,verification,
+      ...(this.options.beforeRestoreSubmit?{afterVersion:after.revision}:{})});await this.save(actor,state);
     }catch(e){failed=true;let latest;try{latest=await this.read(id);}catch{}outcomes.push({targetId:id,status:'failed',code:e.code||'RESTORE_FAILED',message:e.message,diff:e.diff,verification:e.verification,latest,parent:entry.historyId,outcome:state.pending&&!['VERSION_CONFLICT','PERMISSION_DENIED','HISTORY_CONTEXT_MISMATCH','HISTORY_REVIEW_REQUIRED'].includes(e.code)?'unconfirmed':'not_executed'});if(['UNDO_CONFLICT','REDO_CONFLICT','PERMISSION_DENIED','RESTORE_UNSUPPORTED','VERSION_CONFLICT','HISTORY_CONTEXT_MISMATCH','HISTORY_REVIEW_REQUIRED'].includes(e.code))state.pending=null;if(state.pending)break;}
    }
-   if(failed){state.partial={requestId,direction,outcomes:outcomes.filter(x=>x.status==='success')};await this.save(actor,state);return {status:outcomes.some(x=>x.status==='success')?(undo?'partial_undo':'partial_redo'):'failed',outcomes,cursor:state.cursor,notice:'已成功目标保留；未确认结果需核对，不自动重发。'};}
+   if(failed){
+    if(this.options.beforeRestoreSubmit&&!state.pending&&!state.partial&&outcomes.every(x=>x.outcome==='not_executed'))return {status:'failed',outcomes,cursor:state.cursor};
+    state.partial={requestId,direction,outcomes:outcomes.filter(x=>x.status==='success')};await this.save(actor,state);return {status:outcomes.some(x=>x.status==='success')?(undo?'partial_undo':'partial_redo'):'failed',outcomes,cursor:state.cursor,notice:'已成功目标保留；未确认结果需核对，不自动重发。'};
+   }
    state.cursor+=undo?-1:1;delete state.partial;await this.save(actor,state);
   }
   return {status:'success',outcomes,cursor:state.cursor};

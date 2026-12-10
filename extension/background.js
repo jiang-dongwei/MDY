@@ -6,6 +6,7 @@ import {recoverPlanTab,stablePagePlan} from './mcp-target.js';
 import {readOnly} from './mcp-policy.js';
 import {redact} from './assistance.js';
 import {Executor,validate,fail,VERSION,clean} from './core.js';
+import {scopedPlanOp,scopedPlanUpdate,validateScopedPlan} from './scoped-plan-update.js';
 import {ApiAdapter,reads,writes} from './api.js';
 import {legacyToNative,nativeToLegacy} from './converter.js';
 import {validateStep,parameterSchemas} from './validation.js';
@@ -120,6 +121,25 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  const tab=await tabFor(e);
  if(batch?.actor&&(await sessionFor(tab)).actor!==batch.actor)fail('HISTORY_CONTEXT_MISMATCH','登录账号在执行期间变化，已停止后续操作。');
  if(s.op.startsWith('site.html.'))fail('EXPORT_USER_ACTION_REQUIRED','网页原文只通过主界面的复制/导出按钮读取，不进入执行日志。');
+ if(s.op===scopedPlanOp){
+  validateScopedPlan(s);
+  if(e.steps.length!==1)fail('INVALID_SCHEMA','范围更新必须使用单独的 MCP 预览，不能嵌入其他命令');
+  if(e.mode==='validate')return {data:{valid:true},serverVerified:false};
+  const identity=async()=>{
+   const info=await globalThis.mdyDesktopIdentity?.requireScopedAccount?.();
+   if(!info?.verified)fail('SCOPED_CONTEXT_CHANGED','范围更新仅支持已核验账号的 MDY 工作区');
+   const {actor,username,role,mustChangePassword}=await sessionFor(tab);
+   if(info.username!==username||info.actor!==actor)fail('SCOPED_CONTEXT_CHANGED','当前账号不再匹配工作区已核验账号');
+   return {accountId:info.accountId,actor,username,role,mustChangePassword:!!mustChangePassword,tabId:tab.id,pagePlanId:await stablePagePlan(await bridge(tab.id,{kind:'scopedPlanPage'}),()=>request(tab,'/api/plans'))};
+  };
+  return scopedPlanUpdate(s,e,{identity,guard:batch?.guard,
+   autoReview:()=>bridge(tab.id,{kind:'scopedAutoReview'}),request:(...args)=>request(tab,...args),
+   history:{list:actor=>new HistoryManager(privateStore).list(actor),
+    preview:(...args)=>new HistoryManager(privateStore,(...input)=>request(tab,...input)).preview(...args),
+    restore:(actor,role,token,requestId,beforePost)=>new HistoryManager(privateStore,(...input)=>request(tab,...input),
+     {beforeRestoreSubmit:beforePost}).restore(actor,role,{reviewToken:token},requestId,'undo')},
+   analyse:async plan=>(await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',func:readNativeAnalysis,args:[plan]}))[0]?.result});
+ }
  if(['history.list','history.diff','history.undo','history.redo','history.restorePoint','history.resolvePending','history.preview','history.pending'].includes(s.op)){
  const session=await sessionFor(tab),history=new HistoryManager(privateStore,async(...args)=>{if(args[1]==='POST'){await batch?.guard?.verify?.();if((await sessionFor(tab)).actor!==session.actor)fail('HISTORY_CONTEXT_MISMATCH');}return request(tab,...args);},{lookupRequest:async requestId=>store.get('job:'+await accountKey(session.actor)+':'+requestId)});let data;
  if(s.op==='history.preview')data=await history.preview(session.actor,s.params,s.params.direction);else if(s.op==='history.pending')data=await history.diagnosePending(session.actor,s.params);else if(s.op==='history.list')data=await history.list(session.actor);else if(s.op==='history.diff')data=await history.diff(session.actor,s.params);else if(e.mode==='preview'||e.mode==='validate')return {data:{valid:true,notice:'预览不修改网站或历史游标'},serverVerified:false};else if(s.op==='history.resolvePending')data=await history.resolvePending(session.actor,s.params);else data=await history.restore(session.actor,session.role,s.params||{},e.requestId,s.op==='history.undo'?'undo':s.op==='history.redo'?'redo':'point');
@@ -148,8 +168,9 @@ export const executor=new Executor(store,async(s,e,batch)=>{
  }
  const api=new ApiAdapter(async(path,method,body)=>{let tries=method==='POST'?1:(e.execution?.retry?.maxAttempts||1);for(let i=0;i<tries;i++){try{return await request(tab,path,method,body);}catch(err){if(err.code!=='NETWORK_ERROR'||i===tries-1)throw err;await new Promise(r=>setTimeout(r,Math.min(10000,(e.execution?.retry?.backoffMs||500)*2**i)));}}},{businessCandidates:()=>bridge(tab.id,{kind:'businessCandidates'}),saveSnapshot:(id,value)=>store.set('snapshot:'+id,value),loadSnapshot:id=>store.get('snapshot:'+id),expectedActor:batch?.actor,beforeSubmit:batch?.guard?.verify,onPhase:phase=>{try{chrome.runtime.sendMessage({kind:'executionPhase',requestId:e.requestId,phase}).catch(()=>{});}catch{}}});const guarded=batch?.prepared?await batch.history.protectStep(s,batch.prepared):s;const result=await api.run(guarded,e);if(batch?.prepared)await batch.history.trackStep(result,batch.prepared);return result;
 },{
- context:async(e,guard)=>{if(!e.steps.some(s=>isBusinessWrite(s)||s.op.startsWith('history.')||['system.logs','system.status'].includes(s.op)))return null;const tab=await tabFor(e),session=await sessionFor(tab);if(guard&&session.actor!==guard.account)fail('TARGET_CHANGED','登录账号已变化，请重新预览。');return {...session,tab,guard,scope:await accountKey(session.actor)};},
+ context:async(e,guard)=>{if(!e.steps.some(s=>isBusinessWrite(s)||s.op===scopedPlanOp||s.op.startsWith('history.')||['system.logs','system.status'].includes(s.op)))return null;const tab=await tabFor(e),session=await sessionFor(tab);if(guard&&session.actor!==guard.account)fail('TARGET_CHANGED','登录账号已变化，请重新预览。');return {...session,tab,guard,scope:await accountKey(session.actor)};},
  before:async(e,ctx)=>{
+ if(e.steps.length!==1&&e.steps.some(s=>s.op===scopedPlanOp))fail('INVALID_SCHEMA','范围更新必须作为单独的 MCP 预览');
  if(!e.steps.some(isBusinessWrite)||['validate','preview'].includes(e.mode))return ctx;
  if(e.steps.some(s=>['history.undo','history.redo','history.restorePoint','history.resolvePending','history.preview','history.pending'].includes(s.op)))fail('INVALID_SCHEMA','历史恢复与业务写入请分成独立批次。');
  const history=new HistoryManager(privateStore,(...args)=>request(ctx.tab,...args),{lookupRequest:id=>store.get('job:'+ctx.scope+':'+id)});
@@ -192,7 +213,8 @@ async function mcpIdentity(config,command){
  const step=command.steps[0], target=step.target;
  const result={tabId:tab.id,account:session.actor,role:session.role,operation:step.op};
  if(step.op==='plan.create')return result;
- result.pagePlanId=target?.id||await stablePagePlan(await bridge(tab.id,{kind:'inspect'}),()=>request(tab,'/api/plans'));
+ result.pagePlanId=(step.op!==scopedPlanOp&&target?.id)||await stablePagePlan(await bridge(tab.id,{kind:step.op===scopedPlanOp?'scopedPlanPage':'inspect'}),()=>request(tab,'/api/plans'));
+ if(step.op===scopedPlanOp)result.username=session.username;
  if(target?.id||target?.number){
   const api=new ApiAdapter((...args)=>request(tab,...args));
   const id=await api.resolve(target);

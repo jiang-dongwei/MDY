@@ -62,6 +62,12 @@ parameterSchemas['records.projectGraphs']=object({projectId:nonempty,production:
 parameterSchemas['schedule.updateInputs']=parameterSchemas['plan.update'];
 const progressEntry=parameterSchemas['progress.update'];
 parameterSchemas['progress.complete']={oneOf:[progressEntry,object({updates:{type:'array',minItems:1,maxItems:100,items:progressEntry}},['updates'])],description:'登记一条实际完成日期或用 updates 一次登记同一计划的多条，按一次版本保护提交。'};
+const scopedStep=(op,fields)=>object({id:nonempty,op:{const:op},dependsOn:{type:'array',maxItems:1,items:nonempty},...fields},['id','op','dependsOn',...Object.keys(fields)]);
+parameterSchemas['plan.scopedUpdate']=object({actions:{type:'array',minItems:1,maxItems:3,items:{oneOf:[
+ scopedStep('history.undo',{historyId:nonempty,nodeId:nonempty,before:string,after:string}),
+ scopedStep('review.submit',{}),
+ scopedStep('progress.complete',{date:nonempty,edges:{type:'array',minItems:1,maxItems:100,items:object({fromNodeId:nonempty,toNodeId:nonempty},['fromNodeId','toNodeId'])}})
+]}},reportMilestoneNodeId:nonempty},['actions']);
 for(const op of ['graph.relations','graph.inspect','graph.simplify','plan.list','plan.get','plan.export','plan.archive','plan.restore','node.list','edge.list','progress.read','review.status','review.submit','review.approve','history.list','project.list','group.list','task.list','user.list','site.session','system.version','system.health','system.capabilities','site.inspect','site.capabilities','site.context','site.tabs','site.compatibility'])parameterSchemas[op]=object({});
 parameterSchemas['site.context']=object({projectGroups:{enum:['all','selected','omit']}});
 parameterSchemas['site.permissions']=permissionSchema;

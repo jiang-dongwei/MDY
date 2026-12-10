@@ -1,6 +1,7 @@
 import {parameterSchemas,validateStep} from './validation.js';
 import {recordReads} from './records.js';
 import {validate,fail,equivalent} from './core.js';
+import {scopedPlanOp} from './scoped-plan-update.js';
 export const readOps=new Set(['plan.list','plan.get','plan.export','node.list','edge.list','progress.read','review.status','history.list','history.diff','history.preview','history.pending','project.list','group.list','task.list','user.list','site.session','system.version','system.health','system.capabilities','site.inspect','site.capabilities','site.context','site.tabs','site.compatibility','graph.relations','graph.inspect','system.logs','system.status','system.backup.get','convert.legacyToNative','convert.nativeToLegacy']);
 for(const op of Object.keys(recordReads))readOps.add(op);
 readOps.add('site.permissions');
@@ -31,7 +32,9 @@ export class McpGate{
     fail('TARGET_CHANGED','确认直存时，计划负责人、版本或审核状态发生变化，请重新读取并预览。');
    if(!equivalent(await this.identity(c),actor))fail('TARGET_CHANGED','预览过程中账号、计划或网页变化，请重新读取并预览');
    if(this.previews.size>=50)this.previews.delete(this.previews.keys().next().value);
-   const entry={command:c,actor,expires:this.now()+300000};this.previews.set(job.id,entry);await this.persistence?.save(job.id,entry);return {previewJobId:job.id,command:c,result,notice:'请向用户展示本次预览，明确同意后方可执行。有效期5分钟，版本保护继续生效。'};
+   const scopedSeal=step.op===scopedPlanOp?result.steps[0]?.data?.seal:undefined;
+   if(step.op===scopedPlanOp&&!scopedSeal)fail('SCOPED_CONFIRMATION_REQUIRED','未获得可执行的范围预览');
+   const entry={command:c,actor,expires:this.now()+300000,...(scopedSeal?{scopedSeal}:{})};this.previews.set(job.id,entry);await this.persistence?.save(job.id,entry);return {previewJobId:job.id,command:c,result,notice:'请向用户展示本次预览，明确同意后方可执行。有效期5分钟，版本保护继续生效。'};
   }
   if(job.kind==='execute'){
    const p=this.previews.get(job.previewJobId)||await this.persistence?.get(job.previewJobId);if(!p||p.expires<=this.now())throw Object.assign(Error('预览不存在或已过期，请重新读取并预览'),{code:'PREVIEW_EXPIRED',outcome:'not_executed'});
@@ -52,7 +55,13 @@ export class McpGate{
    // Only this invocation is known to be before entering the executor. The same
    // error code from a network request after dispatch does not prove non-execution.
    try{await verify();}catch(error){error.outcome='not_executed';throw error;}
-   return this.run({...p.command,mode:'execute'},{account:p.actor?.account,verify});
+   const verifyStage=p.scopedSeal?async()=>{
+    if(p.expires<=this.now())fail('PREVIEW_EXPIRED','预览已过期；不再派发剩余动作');
+    const stable=({revision,review,...identity})=>identity;
+    if(!equivalent(stable(await this.identity(p.command)),stable(p.actor)))fail('TARGET_CHANGED','账号、权限角色或目标页面发生变化');
+    if(p.expires<=this.now())fail('PREVIEW_EXPIRED','预览已过期；不再派发剩余动作');
+   }:undefined;
+   return this.run({...p.command,mode:'execute'},{account:p.actor?.account,verify,...(verifyStage?{scopedSeal:p.scopedSeal,verifyStage}:{})});
   }
   throw Error('未知 MCP 请求');
  }
