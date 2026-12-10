@@ -235,7 +235,7 @@ app.once('will-quit',()=>clearInterval(qaRestartTimer));
 def instrument(version_dir, base, fail_target_boot=False, *, visible=False):
     """Apply only to the disposable copies while no renderer uses them."""
     files = ["browser/desktop/main.mjs", "browser/desktop/host.mjs",
-             "extension/background.js", "extension/content.js", "browser/updates.mjs"]
+             "extension/background.js", "extension/content.js", "extension/active-plan-tab.js", "browser/updates.mjs"]
     result = {}
     for relative in files:
         file = version_dir / relative

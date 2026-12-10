@@ -139,12 +139,13 @@ def exercise(installer, directory, baseline):
                     if receipt['status']=='completed':break
                     time.sleep(.15)
                 r.require(receipt and receipt['status']=='completed' and receipt['id']==ticket['jobId'],'Readback lost original job ID')
+                r.write(directory/'engineering-receipt.json',receipt)
+                r.require('steps' in receipt['result'], 'Business MCP failed before dispatch: '+json.dumps(receipt['result'],ensure_ascii=False))
                 step=receipt['result']['steps'][0]
                 r.require(step['serverVerified'] and step['data']['state']=='ready' and
                           step['data']['before']['selection']=={'number':engineering['number'],'version':'V2'},'Engineering option readback failed')
                 schedule=receipt['result']['steps'][1]
                 r.require(schedule['serverVerified'] and schedule['data']['taskId']==engineering['taskId'], 'Schedule did not read the same offline task')
-                r.write(directory/'engineering-receipt.json',receipt)
         print(version.name,'baseline reproduced' if baseline else 'hot discovery, partial failure, retry verified',flush=True)
     finally:
         if mcp:mcp.close()
