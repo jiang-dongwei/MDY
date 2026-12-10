@@ -6,6 +6,7 @@ import {changeProjectTaskType} from './project-task-types.js';
 import {changeCompletion} from './task-completion.js';
 import {runEngineering} from './engineering-results.js';
 import {isProductionTask,matchProduction,planProductionEvidence,taskProductionEvidence} from './plan-relations.js';
+import {nodeLinkImpact,recordLinkImpact} from './plan-impact.js';
 
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests','records.projectGraphs':'/api/records/projects'};
 export const recordWrites = ['records.changeCompletion','records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
@@ -84,7 +85,7 @@ export async function runRecord(request, step, envelope,session) {
  if (link && meta.canAssociate!==true) fail('PERMISSION_DENIED');
  if (p.direct && meta.reviewer!==true) fail('PERMISSION_DENIED');
  if (envelope.execution?.backup) fail('UNSUPPORTED_BY_SITE','项目与任务申请暂不支持历史恢复');
- let current=null, linkTaskRows, kind=p.kind, action=p.action, targetId=p.targetId||'';
+ let current=null, linkTaskRows, linkedPlan, kind=p.kind, action=p.action, targetId=p.targetId||'';
  if(review){
   current=(await request('/api/records/requests')).find(r=>r.id===p.requestId);
   if(!current)fail(meta.reviewer?'TARGET_NOT_FOUND':'PERMISSION_DENIED');
@@ -136,6 +137,10 @@ export async function runRecord(request, step, envelope,session) {
  if(link&&p.planId){
   const plans=await request('/api/plans');
   assert(Array.isArray(plans)&&plans.some(r=>r.id===p.planId),'关联计划必须使用稳定 ID');
+  if(envelope.mode==='preview'){
+   const matches=plans.filter(r=>r.id===p.planId);
+   if(matches.length===1)linkedPlan=matches[0];
+  }
   if(kind==='task'&&(p.production||isProductionTask(current)))
    verifyProductionLink(linkTaskRows,current,plans,await request('/api/records/projects'),p);
  }
@@ -149,7 +154,9 @@ export async function runRecord(request, step, envelope,session) {
   review?recordReviewPermission(current):recordSubmissionPermission(meta,step.op,p.direct?'direct':'review');
  const transitionRequests=cancel?await request('/api/records/requests'):null;
  if(cancel&&pendingTaskEdit(transitionRequests,targetId))fail('VERSION_CONFLICT','该任务已有修改或关联待审，请先核对原申请及实际生效状态。');
- if(envelope.mode==='preview')return {data:{before:current,after:body,notice,...(link&&p.production?{production:p.production}:{}),permission:previewPermission(),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before:current,after:body,notice,...(link&&p.production?{production:p.production}:{}),
+  ...(link?{collateralImpact:recordLinkImpact(current,kind,p.planId,linkedPlan)}:{}),
+  permission:previewPermission(),expectedStatus:link?(meta.reviewer?'linked':'linked-or-pending'):review?p.decision==='reject'?'rejected':'approved':p.direct?'approved':'pending'},serverVerified:false};
  const previousRequests=review?[]:transitionRequests??await request('/api/records/requests');
  const taskCreate=!review&&kind==='task'&&action==='create'&&!p.direct;
  const previousTaskIds=new Set(taskCreate?(await request(listPath('task'))).map(task=>task.id):[]);
@@ -274,7 +281,7 @@ async function workspaceWrite(request,step,envelope,meta) {
  const p=step.params;
  if(envelope.execution?.backup)fail('UNSUPPORTED_BY_SITE','该工作台操作没有历史恢复接口');
  const claim=step.op==='records.claimNumber';
- let endpoint,body,removed;
+ let endpoint,body,removed,collateralImpact;
  if(claim){
    assert(p.title.trim(),'领取编号需要标题');
    endpoint='/api/number-claims';
@@ -301,8 +308,9 @@ async function workspaceWrite(request,step,envelope,meta) {
    assert(new Set(nodeLinks.map(n=>n.nodeId)).size===nodeLinks.length&&nodeLinks.every(n=>graph.nodes.some(g=>String(g.id)===n.nodeId)),'节点重复或不属于该项目计划');
    endpoint='/api/records/tasks/'+encodeURIComponent(task.id)+'/project-node';
    body={nodeLinks};
+   if(envelope.mode==='preview')collateralImpact=nodeLinkImpact(task,graph,nodeLinks);
  }
- if(envelope.mode==='preview')return {data:{before:p.before||null,after:body,taskId:p.taskId,planId:p.planId,...(removed?{removed,retained:body.nodeLinks,notice:'只取消任务与指定节点的关联，不删除任何计划图节点。'}:{}),...(claim?{}:{permission:nodePermission(p.before),expectedStatus:p.before.nodeSelectionNeedsReview===true?'待审核':p.before.nodeSelectionNeedsReview===false?'已保存':'待网站确认',reviewer:p.before.nodeSelectionNeedsReview?p.before.owner:null})},serverVerified:false};
+ if(envelope.mode==='preview')return {data:{before:p.before||null,after:body,taskId:p.taskId,planId:p.planId,...(removed?{removed,retained:body.nodeLinks,notice:'只取消任务与指定节点的关联，不删除任何计划图节点。'}:{}),...(claim?{}:{collateralImpact,permission:nodePermission(p.before),expectedStatus:p.before.nodeSelectionNeedsReview===true?'待审核':p.before.nodeSelectionNeedsReview===false?'已保存':'待网站确认',reviewer:p.before.nodeSelectionNeedsReview?p.before.owner:null})},serverVerified:false};
  let accepted=false;
  try{
    const result=await request(endpoint,'POST',body);
