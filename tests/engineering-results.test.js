@@ -25,7 +25,7 @@ function site({kind='FG',route}={}){
   if(path==='/api/session')return structuredClone(state.session);
   if(path==='/api/records/tasks')return [structuredClone(task)];
   if(path.startsWith('/api/engineering-numbers?')&&!method)return structuredClone(state.registry);
-  if(path===linkedPath+'?q='+number&&!method)return structuredClone(state.results);
+  if((path===linkedPath||path===linkedPath+'?q='+number)&&!method)return structuredClone(state.results);
   if(path===linkedPath&&method==='POST'){
    posts.push({path,body});
    state.results.linked=body.results.map(r=>({...state.results.linked.find(old=>old.number===r.number)??select,...r}));

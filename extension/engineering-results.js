@@ -43,11 +43,16 @@ function parseRows(rows){
 }
 
 async function fetchResults(request,p,kind){
- const raw=await request(workspacePath(engineeringRead,p));
- if(raw?.kind!==kind||typeof raw.canEdit!=='boolean')fail('INVALID_SITE_DATA','未能核对官网工程成果类型或写权限。');
- const linked=parseRows(raw.linked);
+ const path=workspacePath(engineeringRead,{taskId:p.taskId});
+ const initial=await request(path);
+ if(initial?.kind!==kind||typeof initial.canEdit!=='boolean')fail('INVALID_SITE_DATA','未能核对官网工程成果类型或写权限。');
+ const linked=parseRows(initial.linked);
  if(new Set(linked.map(r=>r.number)).size!==linked.length)fail('INVALID_SITE_DATA','官网关联成果编号存在重复。');
- return {linked,canEdit:raw.canEdit,items:parseRows(raw.items??(raw.canEdit?null:[])),occupied:parseRows(raw.occupied??[])};
+ if(!initial.canEdit||!p.number)return {linked,canEdit:initial.canEdit,items:[],occupied:[]};
+ const search=await request(workspacePath(engineeringRead,p));
+ if(search?.kind!==kind||search.canEdit!==true||!equivalent(parseRows(search.linked),linked))
+  fail('VERSION_CONFLICT','工程成果搜索期间权限或关联已变化，请重新预检。');
+ return {linked,canEdit:true,items:parseRows(search.items),occupied:parseRows(search.occupied??[])};
 }
 
 async function publication(request,kind,number){
@@ -159,7 +164,7 @@ export async function runEngineering(request,step,envelope,session){
   await verifyAccount(request,session);
   const url=workspacePath(engineeringRead,{taskId:p.taskId});
   const readBack=async()=>{
-   const observed=await fetchResults(request,p,basis.kind);
+   const observed=await fetchResults(request,{taskId:p.taskId},basis.kind);
    const task=await getTask(request,p);
    await verifyAccount(request,session);
    return {observed,task};

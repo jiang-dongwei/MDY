@@ -69,9 +69,12 @@ def exercise(installer, directory, baseline):
                 code,body=200,json.dumps([{'id':engineering['taskId'],'projectId':engineering['projectId'],
                                            'number':'QA-001','type':'FPGA工程','status':'待验收'}])
             elif u.path=='/api/records/tasks/'+engineering['taskId']+'/engineering-results' and self.headers.get('Cookie')=='qa=qa-new':
-                r.require(parse_qs(u.query)=={'q':[engineering['number']]},'MCP did not send exact project-task option search')
+                r.require(not u.query or parse_qs(u.query)=={'q':[engineering['number']]},'MCP did not send exact project-task option search')
                 code,body=200,json.dumps({'kind':'FG','canEdit':True,'linked':[],'occupied':[],
                                           'items':[{'number':engineering['number'],'version':'V2','status':'published','resultName':'QA-only result'}]})
+            elif u.path=='/api/records/tasks/'+engineering['taskId']+'/completion' and self.headers.get('Cookie')=='qa=qa-new':
+                code,body=200,json.dumps({'enabled':True,'task':{'id':engineering['taskId'],'number':'QA-001','status':'待验收'},
+                                          'canSubmit':True,'approver':False,'review':None})
             else:code,body=404,'{}'
             self.send_response(code);self.send_header('Content-Type','text/html' if u.path=='/workspace.html' else 'application/json');self.end_headers();self.wfile.write(body.encode())
         def log_message(self,*args):pass
@@ -127,7 +130,9 @@ def exercise(installer, directory, baseline):
             r.require(again['message']=='本次工作区已连接 3 个' and tool('mdy_acting_account',{'accountId':ids[1]})['username']==names[1],'Retry failed')
             r.require(r.read(home/'workspace-access.json')['ids']==ids[:3] and tool('mdy_acting_account',{'accountId':ids[3]})['outcome']=='account_not_authorized','Scope changed unexpectedly')
             if version.name=='0.9.39':
-                ticket=tool('mdy_records',{'accountId':ids[2],'op':'records.engineeringResults','params':engineering})
+                ticket=tool('mdy_read_batch',{'accountId':ids[2],'items':[
+                    {'op':'records.engineeringResults','params':engineering},
+                    {'op':'records.taskSchedule','params':{'taskId':engineering['taskId']}}]})
                 receipt=None
                 for _ in range(40):
                     receipt=tool('mdy_receipt',{'accountId':ids[2],'jobId':ticket['jobId']})
@@ -137,6 +142,8 @@ def exercise(installer, directory, baseline):
                 step=receipt['result']['steps'][0]
                 r.require(step['serverVerified'] and step['data']['state']=='ready' and
                           step['data']['before']['selection']=={'number':engineering['number'],'version':'V2'},'Engineering option readback failed')
+                schedule=receipt['result']['steps'][1]
+                r.require(schedule['serverVerified'] and schedule['data']['taskId']==engineering['taskId'], 'Schedule did not read the same offline task')
                 r.write(directory/'engineering-receipt.json',receipt)
         print(version.name,'baseline reproduced' if baseline else 'hot discovery, partial failure, retry verified',flush=True)
     finally:

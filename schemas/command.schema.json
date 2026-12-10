@@ -164,6 +164,8 @@
                     "records.projects",
                     "records.tasks",
                     "records.requests",
+                    "records.projectStageStatus",
+                    "records.taskSchedule",
                     "records.projectTaskTypes",
                     "records.taskCompletion",
                     "records.engineeringResults",

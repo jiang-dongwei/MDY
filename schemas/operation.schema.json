@@ -1679,6 +1679,65 @@
       ],
       "properties": {
         "op": {
+          "const": "records.projectStageStatus"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "stage": {
+              "enum": [
+                "tasks",
+                "keys",
+                "plan"
+              ]
+            }
+          },
+          "required": [
+            "projectId",
+            "stage"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "records.taskSchedule"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
           "const": "records.projectTaskTypes"
         },
         "params": {
@@ -3152,6 +3211,16 @@
                     "boardName": {
                       "type": "string"
                     },
+                    "boardSource": {
+                      "enum": [
+                        "company",
+                        "customer",
+                        "none"
+                      ]
+                    },
+                    "wxNumber": {
+                      "type": "string"
+                    },
                     "owner": {
                       "type": "string",
                       "minLength": 1
@@ -3317,6 +3386,16 @@
                       "minLength": 1
                     },
                     "boardName": {
+                      "type": "string"
+                    },
+                    "boardSource": {
+                      "enum": [
+                        "company",
+                        "customer",
+                        "none"
+                      ]
+                    },
+                    "wxNumber": {
                       "type": "string"
                     },
                     "owner": {

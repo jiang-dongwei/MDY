@@ -1425,6 +1425,51 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## records.projectStageStatus
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "enum": [
+        "tasks",
+        "keys",
+        "plan"
+      ]
+    }
+  },
+  "required": [
+    "projectId",
+    "stage"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.taskSchedule
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    }
+  },
+  "required": [
+    "taskId"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## records.projectTaskTypes
 
 ```json
@@ -2717,6 +2762,16 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
             "boardName": {
               "type": "string"
             },
+            "boardSource": {
+              "enum": [
+                "company",
+                "customer",
+                "none"
+              ]
+            },
+            "wxNumber": {
+              "type": "string"
+            },
             "owner": {
               "type": "string",
               "minLength": 1
@@ -2875,6 +2930,16 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
               "minLength": 1
             },
             "boardName": {
+              "type": "string"
+            },
+            "boardSource": {
+              "enum": [
+                "company",
+                "customer",
+                "none"
+              ]
+            },
+            "wxNumber": {
               "type": "string"
             },
             "owner": {
