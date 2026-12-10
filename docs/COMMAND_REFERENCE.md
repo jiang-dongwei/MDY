@@ -1462,6 +1462,43 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
 }
 ```
 
+## records.engineeringResults
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "maxLength": 150
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "number": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    }
+  },
+  "required": [
+    "taskId",
+    "projectId",
+    "number",
+    "version"
+  ],
+  "additionalProperties": false
+}
+```
+
 ## records.trash
 
 ```json
@@ -2267,6 +2304,121 @@ site.context.params.projectGroups 可选 all/selected/omit；默认 all，旧指
     "taskId",
     "action",
     "before"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.associateEngineeringResult
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "maxLength": 150
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "number": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "libraryComplete": {
+      "type": "boolean"
+    },
+    "before": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "taskId",
+    "projectId",
+    "number",
+    "version",
+    "url",
+    "before"
+  ],
+  "additionalProperties": false
+}
+```
+
+## records.completeWithEngineering
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "maxLength": 150
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "number": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "libraryComplete": {
+      "type": "boolean"
+    },
+    "before": {
+      "type": "object"
+    },
+    "completionBefore": {
+      "type": "object"
+    },
+    "completedAt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    }
+  },
+  "required": [
+    "taskId",
+    "projectId",
+    "number",
+    "version",
+    "url",
+    "before",
+    "completionBefore",
+    "completedAt",
+    "note"
   ],
   "additionalProperties": false
 }

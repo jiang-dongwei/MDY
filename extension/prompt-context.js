@@ -21,6 +21,11 @@ export function promptContracts(){
  const contracts=Object.fromEntries(Object.entries(parameterSchemas).filter(([op])=>op!=='script.execute'));
  // The same actual schemas stay present once. References resolve within this commands object.
  contracts['plan.batch']={...contracts['plan.batch'],properties:{flowCheck:{$ref:'#/plan.create/properties/flowCheck'},changes:{...contracts['plan.batch'].properties.changes,items:{oneOf:batchOperations.map(op=>({type:'object',properties:{op:{const:op},params:{$ref:'#/'+op}},required:['op','params'],additionalProperties:false}))}}}};
+ // Record review uses the first two payloads accepted by submit; the short
+ // status-only transition remains available only on submit.
+ const review=contracts['records.review'];
+ contracts['records.review']={...review,properties:{...review.properties,payload:{oneOf:
+  review.properties.payload.oneOf.map((_,i)=>({$ref:'#/records.submit/properties/payload/oneOf/'+i}))}}};
  const seen=new Map();
  for(const [name,schema] of Object.entries(contracts)){
   const key=JSON.stringify(schema);

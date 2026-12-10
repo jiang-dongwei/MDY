@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import threading
 from urllib.parse import parse_qs, urlsplit
+import time
 
 spec = importlib.util.spec_from_file_location('restart', Path(__file__).with_name('smoke-restart.py'))
 r = importlib.util.module_from_spec(spec)
@@ -51,6 +52,7 @@ def exercise(installer, directory, baseline):
     run(*cli, 'setup')
     ids = [json.loads(run(*cli, 'add', 'QA '+str(i)))['id'] for i in range(4)]
     names = ['qa-one','qa-two','qa-new','qa-unselected']
+    engineering={'taskId':'offline-qa-task','projectId':'offline-qa-project','number':'FG-QA-007','version':'V2'}
     r.write(home/'workspace-access.json', {'ids':ids[:2]})
     states = dict(zip(names,names))
     class Handler(BaseHTTPRequestHandler):
@@ -62,7 +64,14 @@ def exercise(installer, directory, baseline):
                 code,body=200,f'''<!doctype html><button id="login" onclick="document.cookie='qa={name}; path=/'">QA login</button>'''
             elif u.path=='/api/session':
                 cookie=self.headers.get('Cookie','').removeprefix('qa=');user=states.get(cookie)
-                code,body=(200,json.dumps({'username':user,'actor':user})) if user else (401,'{}')
+                code,body=(200,json.dumps({'username':user,'actor':user,'role':'user'})) if user else (401,'{}')
+            elif u.path=='/api/records/tasks' and self.headers.get('Cookie')=='qa=qa-new':
+                code,body=200,json.dumps([{'id':engineering['taskId'],'projectId':engineering['projectId'],
+                                           'number':'QA-001','type':'FPGA工程','status':'待验收'}])
+            elif u.path=='/api/records/tasks/'+engineering['taskId']+'/engineering-results' and self.headers.get('Cookie')=='qa=qa-new':
+                r.require(parse_qs(u.query)=={'q':[engineering['number']]},'MCP did not send exact project-task option search')
+                code,body=200,json.dumps({'kind':'FG','canEdit':True,'linked':[],'occupied':[],
+                                          'items':[{'number':engineering['number'],'version':'V2','status':'published','resultName':'QA-only result'}]})
             else:code,body=404,'{}'
             self.send_response(code);self.send_header('Content-Type','text/html' if u.path=='/workspace.html' else 'application/json');self.end_headers();self.wfile.write(body.encode())
         def log_message(self,*args):pass
@@ -117,6 +126,18 @@ def exercise(installer, directory, baseline):
             states[names[1]]=names[1];again=click()
             r.require(again['message']=='本次工作区已连接 3 个' and tool('mdy_acting_account',{'accountId':ids[1]})['username']==names[1],'Retry failed')
             r.require(r.read(home/'workspace-access.json')['ids']==ids[:3] and tool('mdy_acting_account',{'accountId':ids[3]})['outcome']=='account_not_authorized','Scope changed unexpectedly')
+            if version.name=='0.9.39':
+                ticket=tool('mdy_records',{'accountId':ids[2],'op':'records.engineeringResults','params':engineering})
+                receipt=None
+                for _ in range(40):
+                    receipt=tool('mdy_receipt',{'accountId':ids[2],'jobId':ticket['jobId']})
+                    if receipt['status']=='completed':break
+                    time.sleep(.15)
+                r.require(receipt and receipt['status']=='completed' and receipt['id']==ticket['jobId'],'Readback lost original job ID')
+                step=receipt['result']['steps'][0]
+                r.require(step['serverVerified'] and step['data']['state']=='ready' and
+                          step['data']['before']['selection']=={'number':engineering['number'],'version':'V2'},'Engineering option readback failed')
+                r.write(directory/'engineering-receipt.json',receipt)
         print(version.name,'baseline reproduced' if baseline else 'hot discovery, partial failure, retry verified',flush=True)
     finally:
         if mcp:mcp.close()

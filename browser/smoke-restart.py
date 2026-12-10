@@ -893,16 +893,24 @@ def smoke(args, directory, report):
             fresh_mcp = StdioMcp([mcp_command["command"], *mcp_command["args"]], env, directory)
             try:
                 require(fresh_mcp.call("initialize")["serverInfo"] == new_mcp, "New Codex MCP connection failed")
-                if target == '0.9.37':
+                if target in ('0.9.37','0.9.39'):
                     tools = fresh_mcp.call('tools/list')['tools']
                     ops = next(t for t in tools if t['name']=='mdy_records')['inputSchema']['properties']['op']['enum']
                     require({'records.taskCompletion','records.changeCompletion'}.issubset(ops), 'New MCP lacks completion operations')
-                if target == '0.9.38':
+                if target in ('0.9.38','0.9.39'):
                     tools = {t['name']: t for t in fresh_mcp.call('tools/list')['tools']}
                     require('afterReceipts' in tools['mdy_batch']['inputSchema']['properties']['items']['items']['properties'], 'Updated MCP lacks guarded continuation')
                     result = mcp.call('tools/call', {'name':'mdy_progress','arguments':{'op':'progress.complete','schema':True}})
                     contract = json.loads(result['content'][0]['text'])
                     require(any('updates' in shape['properties'] for shape in contract['oneOf']), 'Persistent MCP did not load batch progress contract')
+                if target == '0.9.39':
+                    ops = tools['mdy_records']['inputSchema']['properties']['op']['enum']
+                    require({'records.engineeringResults','records.associateEngineeringResult','records.completeWithEngineering',
+                             'records.taskSchedule','records.projectStageStatus'}.issubset(ops), 'New MCP lacks candidate records operations')
+                    result = mcp.call('tools/call', {'name':'mdy_workflow','arguments':{'topic':'engineering'}})
+                    guide = json.loads(result['content'][0]['text'])
+                    require(any('records.completeWithEngineering' in row for row in guide), 'Persistent MCP could not load engineering guide')
+                    checkpoint('Persistent and fresh MCP load candidate tools and engineering guide', verifiedCandidateTools=True)
             finally:
                 fresh_mcp.close()
             require(read(home / "mcp-config.json") == mcp_config and codex_file.read_bytes() == codex_before,
