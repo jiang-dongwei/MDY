@@ -96,9 +96,13 @@
  const projectTypesRead=m.method==='GET' && /^\/api\/records\/(?:project-task-types|project-checks\/detail)\?id=[A-Za-z0-9%_.~*!'()-]+$/.test(m.path);
  const workspaceNodes=m.method==='GET' && /^\/api\/records\/projects\/[A-Za-z0-9_-]+\/nodes$/.test(m.path);
  const taskCompletionRead=(m.method==='GET'||m.method==='POST'&&['submit','approve','reject'].includes(m.body?.action)) && /^\/api\/records\/tasks\/[A-Za-z0-9_-]+\/completion$/.test(m.path);
+ const engineeringRead=m.method==='GET'&&(/^\/api\/records\/tasks\/[A-Za-z0-9_-]+\/engineering-results(?:\?q=[A-Za-z0-9%+_.~*-]+)?$/.test(m.path)||
+   /^\/api\/engineering-numbers\?kind=(?:FG|HD)&page=1&q=[A-Za-z0-9%+_.~*-]+$/.test(m.path));
+ const engineeringWrite=m.method==='POST'&&/^\/api\/records\/tasks\/[A-Za-z0-9_-]+\/engineering-results$/.test(m.path)&&
+   Array.isArray(m.body?.results)&&m.body.results.length>0;
  const assistantSettings=['GET','POST'].includes(m.method) && /^\/api\/plans\/[A-Za-z0-9_-]+\/collaborators$/.test(m.path);
  const workspaceWrite=m.method==='POST' && /^\/api\/(?:number-claims|records\/tasks\/[A-Za-z0-9_-]+\/project-node)$/.test(m.path);
- if(m.kind!=='api'||!assistantSettings&&!projectTodosWrite&&!projectTypesRead&&!workspaceRead&&!workspaceNodes&&!taskCompletionRead&&!workspaceWrite&&!/^\/api\/(session|plans(?:\/[^/?#]+(?:\/(change|import|trash|undelete|submit|review|restore|forecast-log))?)?|records\/(?:meta|projects|tasks|requests(?:\/[^/?#]+\/review)?|link)|trash|assignees|project-groups|visibility-groups|work-tasks(?:\/update)?)$/.test(m.path))throw error('PERMISSION_DENIED');
+ if(m.kind!=='api'||!assistantSettings&&!projectTodosWrite&&!projectTypesRead&&!workspaceRead&&!workspaceNodes&&!taskCompletionRead&&!engineeringRead&&!engineeringWrite&&!workspaceWrite&&!/^\/api\/(session|plans(?:\/[^/?#]+(?:\/(change|import|trash|undelete|submit|review|restore|forecast-log))?)?|records\/(?:meta|projects|tasks|requests(?:\/[^/?#]+\/review)?|link)|trash|assignees|project-groups|visibility-groups|work-tasks(?:\/update)?)$/.test(m.path))throw error('PERMISSION_DENIED');
  try{const r=await fetch(m.path,{method:m.method,credentials:'same-origin',headers:{'Content-Type':'application/json'},body:m.body?JSON.stringify(m.body):undefined,signal:AbortSignal.timeout(20000)});if(!r.ok){let detail;try{const payload=await r.json();detail=typeof payload.error==='string'?payload.error:typeof payload.message==='string'?payload.message:'';}catch{}return {ok:false,code:({400:'INVALID_SITE_DATA',401:'NOT_LOGGED_IN',403:'PERMISSION_DENIED',404:'TARGET_NOT_FOUND',409:'VERSION_CONFLICT',410:'TARGET_TRASHED'})[r.status]||'SERVER_ERROR',message:'服务器 HTTP '+r.status+(detail?'：'+detail.slice(0,500):'')};}return {ok:true,data:await r.json()};}catch{return {ok:false,code:'NETWORK_ERROR',message:'请求失败或超时；写入状态未知，先回读再处理'};}
  }
  const dispatch=m=>handleMessage(m).catch(e=>({ok:false,code:e.code||'DOM_DRIFT',message:e.message}));

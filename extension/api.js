@@ -1,5 +1,6 @@
 import {planAccess,readRelations,readProjectGraphs} from './plan-relations.js';
-import {workspaceReads} from './workspace.js';
+import {engineeringRead,workspaceReads} from './workspace.js';
+import {readEngineering} from './engineering-results.js';
 import {readWorkspace} from './workspace-results.js';
 import {recordReads,recordWrites,runRecord} from './records.js';
 import {readProjectTaskTypes} from './project-task-types.js';
@@ -108,6 +109,7 @@ export class ApiAdapter{
  },s,e,session);
  if(op==='records.projectTaskTypes')return {data:await readProjectTaskTypes(this.request,p.projectId,session),serverVerified:true};
  if(op==='records.projectGraphs')return {data:await readProjectGraphs(this.request,p,session),serverVerified:true};
+ if(op===engineeringRead)return {targetId:p.taskId,data:await readEngineering(this.request,p,session),serverVerified:true};
  if(Object.hasOwn(workspaceReads,op))return {data:await readWorkspace(this.request,op,p,session),serverVerified:true};
  if(reads[op])return {data:await this.request(reads[op]),serverVerified:true};
  if(['task.assign','task.updateStatus'].includes(op)){

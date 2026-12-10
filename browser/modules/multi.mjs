@@ -21,7 +21,7 @@ export function conflictKeys(preview){
   add('plan',step.target?.id);
   add('plan',p.planId);
   switch(step.op){
-    case 'records.changeCompletion':add('task',p.taskId);break;
+    case 'records.changeCompletion':case 'records.associateEngineeringResult':case 'records.completeWithEngineering':add('task',p.taskId);add('project',p.projectId);break;
     case 'records.linkNode':add('task',p.taskId);add('project',p.before?.projectId);break;
     case 'records.submit':
       if(p.action==='create'){add(p.kind==='task'?'project':'project-number',p.payload?.projectId??p.payload?.referenceNumber);break;}

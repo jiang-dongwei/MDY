@@ -4,10 +4,12 @@ import {nodePermission,todoPermission,permission,recordReviewPermission,recordSu
 import {changeProjectTaskType} from './project-task-types.js';
 
 import {changeCompletion} from './task-completion.js';
+import {runEngineering} from './engineering-results.js';
 import {isProductionTask,matchProduction,planProductionEvidence,taskProductionEvidence} from './plan-relations.js';
 
 export const recordReads = {...workspaceReads,'records.meta':'/api/records/meta','records.projects':'/api/records/projects','records.tasks':'/api/records/tasks','records.requests':'/api/records/requests','records.projectGraphs':'/api/records/projects'};
 export const recordWrites = ['records.changeCompletion','records.claimNumber','records.linkNode','records.submit','records.review','records.link','records.submitProjectStage','records.excludeProjectCheck','records.setProjectTaskType'];
+recordWrites.push('records.associateEngineeringResult','records.completeWithEngineering');
 export function isDuplicateNodeRequestRejection(error) {
  return error?.code==='VERSION_CONFLICT' &&
     error.message==='服务器 HTTP 409：该任务已有节点关联申请待负责人审核，请先处理现有申请';
@@ -68,6 +70,7 @@ function verifyProductionLink(rows,current,plans,projects,p){
 }
 
 export async function runRecord(request, step, envelope,session) {
+ if(['records.associateEngineeringResult','records.completeWithEngineering'].includes(step.op))return runEngineering(request,step,envelope,session);
  if(step.op==='records.changeCompletion')return changeCompletion(request,step,envelope,session);
  if(step.op==='records.setProjectTaskType')try{return await changeProjectTaskType(request,step,envelope,session);}
  catch(error){error.outcome??='not_executed';throw error;}

@@ -1,13 +1,13 @@
 import {assert,equivalent,fail,validDate} from './core.js';
-import {readWorkspace} from './workspace-results.js';
+import {readCompletionSnapshot} from './workspace-results.js';
 import {taskCompletionRead,workspacePath} from './workspace.js';
 
-export async function changeCompletion(request,step,envelope,session){
+export async function changeCompletion(request,step,envelope,session,{verifyBeforeSubmit,verifySubmission}={}){
  const {taskId,action,before,note='',completedAt,evidence}=step.params;
  if(envelope.execution?.backup)fail('UNSUPPORTED_BY_SITE','完成审核不支持历史恢复');
  assert(['submit','reject','approve'].includes(action),'没有此完成审核操作');
- const read=()=>readWorkspace(request,taskCompletionRead,{taskId},session);
- const current=await read();
+ const read=()=>readCompletionSnapshot(request,taskId,session);
+ const {status:current}=await read();
  if(!current.availableActions.includes(action))fail('PERMISSION_DENIED','官网未向当前账号开放此任务的该操作');
  if(!equivalent(before,current))fail('VERSION_CONFLICT','完成审核记录已变化，请重新读取并预览');
  const payload={action,note};
@@ -26,9 +26,10 @@ export async function changeCompletion(request,step,envelope,session){
   return rows[0];
  };
  const original=await task();
- const retained=t=>[t.projectId,t.startDate,t.targetDate,t.projectPlanId,t.projectNodeLinks,t.projectNodeIds,t.planId];
+ const retained=t=>[t.projectId,t.startDate,t.targetDate,t.projectPlanId,t.projectNodeLinks,t.projectNodeIds,t.projectNodeId,t.planId];
  const data={taskId,taskNumber:current.taskNumber,before:current,action,payload,permission:{decision:'review',basis:'task.completion',writeAttempted:false}};
  if(envelope.mode!=='execute')return {data,serverVerified:false};
+ await verifyBeforeSubmit?.(original);
  try{
   await request(workspacePath(taskCompletionRead,{taskId}),'POST',payload);
  }catch(error){
@@ -36,14 +37,15 @@ export async function changeCompletion(request,step,envelope,session){
   throw error;
  }
  try{
-  const saved=await task(),after=await read();
+  const saved=await task(),observed=await read(),after=observed.status;
   const state={submit:'pending',reject:'returned',approve:'approved'}[action];
   const cycle=current.reviewCycle??0;
   if(after.reviewState!==state||after.taskNumber!==current.taskNumber||
      (action==='submit'?!(after.reviewCycle>=1&&[cycle,cycle+1].includes(after.reviewCycle)&&after.reviewDate===completedAt):after.reviewCycle!==cycle)||
      !equivalent(retained(original),retained(saved))||after.taskStatus!==saved.status||
      after.actualCompletionDate!==(saved.completedAt??null)||
-     (action==='approve'&&(saved.status!=='已完成'||saved.completedAt!==current.reviewDate)))
+     (action==='approve'&&(saved.status!=='已完成'||saved.completedAt!==current.reviewDate))||
+     (verifySubmission&&!verifySubmission(observed,saved,original)))
    fail('SERVER_NOT_CONFIRMED','官网尚未确认目标状态，请回读原任务');
   return {data:{taskId,action,after,status:state},serverVerified:true};
  }catch(error){error.outcome='unconfirmed';throw error;}

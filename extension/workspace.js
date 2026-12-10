@@ -1,5 +1,6 @@
 const text = {type:'string'};
 const id = {type:'string',minLength:1};
+const taskId={...id,pattern:'^[A-Za-z0-9_-]+$',maxLength:150};
 const kind = {enum:['JH','SJ']};
 const page = {type:'integer',minimum:1};
 const size = {...page,maximum:100};
@@ -21,10 +22,13 @@ const boardList = {...pagination,kind:text,q:text};
 const codexList = {page,q:text,...grid};
 export const commissionRead='records.commissionSummary';
 export const taskCompletionRead='records.taskCompletion';
+export const engineeringRead='records.engineeringResults';
+const engineeringSelection={taskId,projectId:id,number:{...id,maxLength:100},version:{...id,maxLength:100}};
 
 const routes = {
   'records.projectTaskTypes':['/api/records/project-task-types',{projectId:id},['projectId']],
   [taskCompletionRead]:['/api/records/tasks',{taskId:{...id,pattern:'^[A-Za-z0-9_-]+$'}},['taskId']],
+  [engineeringRead]:['/api/records/tasks',engineeringSelection,Object.keys(engineeringSelection)],
   'records.trash':['/api/trash',{}],
   'records.projectTodos':['/api/records/project-todos',{...pagination,...grid,projectNumber:text,pendingOnly:{type:'boolean'}}],
   'records.projectPage':['/api/records/projects',recordList],
@@ -48,6 +52,11 @@ export const workspaceReads = Object.fromEntries(Object.entries(routes).map(([op
 export const workspaceSchemas = Object.fromEntries(Object.entries(routes).map(([op,[,fields,required]])=>[op,contract(fields,required)]));
 workspaceSchemas['records.projectCodex']={...workspaceSchemas['records.projectCodex'],oneOf:[contract(codexList),contract({page,id},['id'])]};
 workspaceSchemas['records.changeCompletion']=contract({taskId:{...id,pattern:'^[A-Za-z0-9_-]+$'},action:{enum:['submit','approve','reject']},before:{type:'object'},note:text,completedAt:id,evidence:{type:'array',items:contract({name:id,url:id,category:text},['name','url'])}},['taskId','action','before']);
+const engineeringWrite={...engineeringSelection,url:{...id,maxLength:2048},libraryComplete:{type:'boolean'},before:{type:'object'}};
+const engineeringRequired=[...Object.keys(engineeringSelection),'url','before'];
+workspaceSchemas['records.associateEngineeringResult']=contract(engineeringWrite,engineeringRequired);
+workspaceSchemas['records.completeWithEngineering']=contract({...engineeringWrite,completionBefore:{type:'object'},completedAt:id,note:{...id,maxLength:2000}},
+ [...engineeringRequired,'completionBefore','completedAt','note']);
 workspaceSchemas['records.claimNumber']=contract({kind,title:id},['kind','title']);
 workspaceSchemas['records.linkNode']=contract({taskId:id,planId:id,nodeId:text,nodeLinks:{type:'array',items:contract({nodeId:id,isKey:{type:'boolean'}},['nodeId','isKey'])},removeNodeIds:{type:'array',minItems:1,maxItems:100,uniqueItems:true,items:id},before:{type:'object'}},['taskId','planId','before']);
 
@@ -64,6 +73,7 @@ export function workspacePath(op,params={}) {
   if(op==='records.projectTaskTypes')return url+'?id='+encodeURIComponent(params.projectId);
   if(op==='records.projectNodes')return url+'/'+encodeURIComponent(params.projectId)+'/nodes';
   if(op===taskCompletionRead)return url+'/'+encodeURIComponent(params.taskId)+'/completion';
+  if(op===engineeringRead)return url+'/'+encodeURIComponent(params.taskId)+'/engineering-results'+(params.number?'?'+new URLSearchParams({q:params.number}):'');
   if(op===commissionRead)return url+'/'+encodeURIComponent(params.projectId);
   if(op==='records.requestPage'||op==='records.boardPage')return url; // Website loads its visible list before filtering.
   const query=new URLSearchParams();
